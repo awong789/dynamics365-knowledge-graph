@@ -1,0 +1,4 @@
+# Data processing packages - install separately to avoid build issues
+pandas
+numpy  
+pyarrow

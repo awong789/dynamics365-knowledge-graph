@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a Question
+    url: https://github.com/awong789/D365KGConstruct/discussions
+    about: Ask questions and discuss ideas with the community
+  - name: Documentation
+    url: https://github.com/awong789/D365KGConstruct#readme
+    about: Check out the documentation for guides and reference material

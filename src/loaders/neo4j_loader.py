@@ -1,0 +1,384 @@
+"""
+Neo4j Main Loader - Orchestrates Complete Data Loading
+
+This module provides the main loader class that orchestrates the complete loading
+of D365 data into Neo4j, including nodes, relationships, and batch processing.
+"""
+
+from typing import Dict, List, Any, Optional, Tuple
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+import time
+from loguru import logger
+
+from .neo4j_connection import Neo4jConnectionManager
+from .node_loader import NodeLoader, NodeLoadingResult
+from .relationship_loader import RelationshipLoader, RelationshipLoadingResult
+from ..transformers.graph_transformer import GraphTransformationResult, TransformationResult
+
+
+@dataclass
+class LoadingStats:
+    """Overall loading statistics"""
+    total_entities: int = 0
+    total_nodes_loaded: int = 0
+    total_relationships_loaded: int = 0
+    successful_entities: int = 0
+    failed_entities: int = 0
+    loading_time_seconds: float = 0.0
+    errors: List[str] = field(default_factory=list)
+
+
+@dataclass
+class EntityLoadingResult:
+    """Result of loading a single entity"""
+    entity_name: str
+    node_result: Optional[NodeLoadingResult] = None
+    relationship_results: List[RelationshipLoadingResult] = field(default_factory=list)
+    success: bool = False
+    error_message: Optional[str] = None
+
+
+@dataclass
+class CompleteLoadingResult:
+    """Result of complete loading operation"""
+    stats: LoadingStats
+    entity_results: Dict[str, EntityLoadingResult]
+    metadata: Dict[str, Any]
+
+
+class Neo4jLoader:
+    """
+    Main Neo4j loader that orchestrates the complete loading of D365 data,
+    including nodes, relationships, and comprehensive batch processing.
+    """
+
+    def __init__(self, connection_manager: Optional[Neo4jConnectionManager] = None):
+        """Initialize Neo4j loader"""
+        self.connection_manager = connection_manager or Neo4jConnectionManager()
+        self.node_loader = NodeLoader(self.connection_manager)
+        self.relationship_loader = RelationshipLoader(self.connection_manager)
+
+    async def connect(self) -> bool:
+        """Connect to Neo4j database"""
+        return await self.connection_manager.connect()
+
+    async def disconnect(self):
+        """Disconnect from Neo4j database"""
+        await self.connection_manager.disconnect()
+
+    def load_from_transformation_result(self, transformation_result: GraphTransformationResult) -> CompleteLoadingResult:
+        """
+        Load complete graph from transformation result
+
+        Args:
+            transformation_result: Result from graph transformation
+
+        Returns:
+            Complete loading result with statistics
+        """
+        start_time = time.time()
+        stats = LoadingStats()
+        entity_results = {}
+
+        logger.info(f"Starting complete graph loading: {transformation_result.total_entities} entities, "
+                   f"{transformation_result.total_nodes} nodes, {transformation_result.total_relationships} relationships")
+
+        try:
+            # Load entities sequentially to maintain referential integrity
+            for entity_name, entity_transformation in transformation_result.entity_results.items():
+                logger.info(f"Loading entity: {entity_name}")
+
+                entity_result = self._load_single_entity(entity_transformation)
+                entity_results[entity_name] = entity_result
+
+                stats.total_entities += 1
+                if entity_result.success:
+                    stats.successful_entities += 1
+                    if entity_result.node_result:
+                        stats.total_nodes_loaded += entity_result.node_result.stats.successful_loads
+                    for rel_result in entity_result.relationship_results:
+                        stats.total_relationships_loaded += rel_result.stats.successful_loads
+                else:
+                    stats.failed_entities += 1
+                    if entity_result.error_message:
+                        stats.errors.append(f"{entity_name}: {entity_result.error_message}")
+
+            # Calculate performance metrics
+            end_time = time.time()
+            stats.loading_time_seconds = end_time - start_time
+
+            logger.success(f"Completed graph loading: {stats.successful_entities}/{stats.total_entities} entities, "
+                          f"{stats.total_nodes_loaded} nodes, {stats.total_relationships_loaded} relationships loaded")
+
+        except Exception as e:
+            error_msg = f"Critical error during graph loading: {str(e)}"
+            stats.errors.append(error_msg)
+            logger.error(error_msg)
+
+        return CompleteLoadingResult(
+            stats=stats,
+            entity_results=entity_results,
+            metadata={
+                'loading_start_time': datetime.fromtimestamp(start_time).isoformat(),
+                'loading_end_time': datetime.now().isoformat(),
+                'total_transformation_time': transformation_result.transformation_summary.get('total_time_seconds', 0),
+                'overall_quality_score': transformation_result.overall_quality_score
+            }
+        )
+
+    def _load_single_entity(self, transformation_result: TransformationResult) -> EntityLoadingResult:
+        """Load a single entity with its nodes and relationships"""
+        entity_result = EntityLoadingResult(entity_name=transformation_result.entity_name)
+
+        try:
+            # Load nodes first
+            if transformation_result.nodes:
+                logger.info(f"Loading {len(transformation_result.nodes)} nodes for {transformation_result.entity_name}")
+                entity_result.node_result = self.node_loader.load_nodes_from_transformation(transformation_result)
+
+                if entity_result.node_result.stats.failed_loads > 0:
+                    logger.warning(f"Some nodes failed to load for {transformation_result.entity_name}: "
+                                 f"{entity_result.node_result.stats.failed_loads} failures")
+
+            # Load relationships
+            if transformation_result.relationships:
+                logger.info(f"Loading {len(transformation_result.relationships)} relationships for {transformation_result.entity_name}")
+
+                # Group relationships by type
+                relationships_by_type = {}
+                for rel in transformation_result.relationships:
+                    rel_type = rel.relationship_type
+                    if rel_type not in relationships_by_type:
+                        relationships_by_type[rel_type] = []
+                    relationships_by_type[rel_type].append(rel)
+
+                # Load each relationship type
+                for rel_type, rels in relationships_by_type.items():
+                    rel_result = self.relationship_loader.load_relationships_from_records(rels, rel_type)
+                    entity_result.relationship_results.append(rel_result)
+
+                    if rel_result.stats.failed_loads > 0:
+                        logger.warning(f"Some {rel_type} relationships failed to load: {rel_result.stats.failed_loads} failures")
+
+            # Determine overall success
+            node_success = (not entity_result.node_result or
+                          entity_result.node_result.stats.successful_loads > 0)
+            rel_success = (not entity_result.relationship_results or
+                          any(r.stats.successful_loads > 0 for r in entity_result.relationship_results))
+
+            entity_result.success = node_success and rel_success
+
+            if entity_result.success:
+                logger.success(f"Successfully loaded entity: {transformation_result.entity_name}")
+            else:
+                entity_result.error_message = "Failed to load nodes or relationships"
+                logger.error(f"Failed to load entity: {transformation_result.entity_name}")
+
+        except Exception as e:
+            entity_result.success = False
+            entity_result.error_message = str(e)
+            logger.error(f"Error loading entity {transformation_result.entity_name}: {e}")
+
+        return entity_result
+
+    def load_from_files(self, data_directory: Path, entity_names: Optional[List[str]] = None) -> CompleteLoadingResult:
+        """
+        Load data directly from files without transformation
+
+        Args:
+            data_directory: Directory containing data files
+            entity_names: List of entity names to load (default: all found)
+
+        Returns:
+            Complete loading result
+        """
+        start_time = time.time()
+        stats = LoadingStats()
+        entity_results = {}
+
+        logger.info(f"Loading data from directory: {data_directory}")
+
+        try:
+            # Find data files
+            if entity_names:
+                files_to_process = []
+                for entity_name in entity_names:
+                    entity_dir = data_directory / entity_name
+                    if entity_dir.exists():
+                        # Get data files but exclude summary files
+                        parquet_files = list(entity_dir.glob("*.parquet"))
+                        json_files = [f for f in entity_dir.glob("*.json") if f.name != "summary.json"]
+                        jsonl_files = list(entity_dir.glob("*.jsonl"))
+                        files_to_process.extend(parquet_files + json_files + jsonl_files)
+            else:
+                # Get data files but exclude summary files
+                parquet_files = list(data_directory.glob("**/*.parquet"))
+                json_files = [f for f in data_directory.glob("**/*.json") if f.name != "summary.json"]
+                jsonl_files = list(data_directory.glob("**/*.jsonl"))
+                files_to_process = parquet_files + json_files + jsonl_files
+
+            if not files_to_process:
+                logger.warning(f"No data files found in {data_directory}")
+
+            # Group files by entity
+            files_by_entity = {}
+            for file_path in files_to_process:
+                # Extract entity name from path structure
+                if file_path.parent.name != data_directory.name:
+                    entity_name = file_path.parent.name
+                else:
+                    # Fallback: extract from filename
+                    entity_name = file_path.stem.split('_')[0]
+
+                if entity_name not in files_by_entity:
+                    files_by_entity[entity_name] = []
+                files_by_entity[entity_name].append(file_path)
+
+            # Load each entity
+            for entity_name, files in files_by_entity.items():
+                logger.info(f"Loading entity {entity_name} from {len(files)} files")
+
+                entity_result = EntityLoadingResult(entity_name=entity_name)
+
+                try:
+                    # Load files for this entity
+                    for file_path in files:
+                        node_result = self.node_loader.load_nodes_from_file(file_path, entity_name)
+                        if entity_result.node_result:
+                            # Combine results if multiple files
+                            entity_result.node_result.stats.total_nodes_processed += node_result.stats.total_nodes_processed
+                            entity_result.node_result.stats.successful_loads += node_result.stats.successful_loads
+                            entity_result.node_result.stats.failed_loads += node_result.stats.failed_loads
+                            entity_result.node_result.loaded_node_ids.update(node_result.loaded_node_ids)
+                            entity_result.node_result.failed_node_ids.update(node_result.failed_node_ids)
+                        else:
+                            entity_result.node_result = node_result
+
+                    entity_result.success = (entity_result.node_result and
+                                           entity_result.node_result.stats.successful_loads > 0)
+
+                except Exception as e:
+                    entity_result.success = False
+                    entity_result.error_message = str(e)
+                    logger.error(f"Error loading entity {entity_name} from files: {e}")
+
+                entity_results[entity_name] = entity_result
+                stats.total_entities += 1
+
+                if entity_result.success:
+                    stats.successful_entities += 1
+                    if entity_result.node_result:
+                        stats.total_nodes_loaded += entity_result.node_result.stats.successful_loads
+                else:
+                    stats.failed_entities += 1
+                    if entity_result.error_message:
+                        stats.errors.append(f"{entity_name}: {entity_result.error_message}")
+
+            end_time = time.time()
+            stats.loading_time_seconds = end_time - start_time
+
+            logger.success(f"Completed file-based loading: {stats.successful_entities}/{stats.total_entities} entities, "
+                          f"{stats.total_nodes_loaded} nodes loaded")
+
+        except Exception as e:
+            error_msg = f"Critical error during file-based loading: {str(e)}"
+            stats.errors.append(error_msg)
+            logger.error(error_msg)
+
+        return CompleteLoadingResult(
+            stats=stats,
+            entity_results=entity_results,
+            metadata={
+                'loading_start_time': datetime.fromtimestamp(start_time).isoformat(),
+                'loading_end_time': datetime.now().isoformat(),
+                'data_directory': str(data_directory),
+                'loading_mode': 'file_based'
+            }
+        )
+
+    def get_graph_stats(self) -> Dict[str, Any]:
+        """Get current graph statistics"""
+        try:
+            stats_query = """
+            CALL apoc.meta.stats() YIELD labels, relTypes, relTypesCount
+            RETURN labels, relTypes, relTypesCount
+            """
+
+            # Fallback query if APOC not available
+            fallback_query = """
+            MATCH (n)
+            RETURN count(n) as total_nodes,
+                   count(DISTINCT labels(n)) as label_count
+            """
+
+            try:
+                result = self.connection_manager.execute_query(stats_query)
+                if result:
+                    return {
+                        'node_labels': result[0].get('labels', {}),
+                        'relationship_types': result[0].get('relTypes', {}),
+                        'total_relationships': sum(result[0].get('relTypesCount', {}).values())
+                    }
+            except Exception:
+                # Use fallback
+                result = self.connection_manager.execute_query(fallback_query)
+                if result:
+                    return {
+                        'total_nodes': result[0]['total_nodes'],
+                        'label_count': result[0]['label_count']
+                    }
+
+            return {'error': 'Could not retrieve graph statistics'}
+
+        except Exception as e:
+            logger.error(f"Failed to get graph statistics: {e}")
+            return {'error': str(e)}
+
+    def clear_graph(self, confirm: bool = False) -> Dict[str, Any]:
+        """
+        Clear all data from the graph (for testing purposes)
+
+        Args:
+            confirm: Must be True to proceed with deletion
+
+        Returns:
+            Deletion summary
+        """
+        if not confirm:
+            return {'error': 'Deletion not confirmed. Set confirm=True to proceed.'}
+
+        logger.warning("Clearing entire graph database")
+
+        try:
+            # Delete all relationships first
+            rel_query = "MATCH ()-[r]->() DELETE r RETURN count(r) as deleted_relationships"
+            rel_result = self.connection_manager.execute_write_query(rel_query)
+
+            # Delete all nodes
+            node_query = "MATCH (n) DELETE n RETURN count(n) as deleted_nodes"
+            node_result = self.connection_manager.execute_write_query(node_query)
+
+            summary = {
+                'deleted_relationships': rel_result.get('relationships_deleted', 0),
+                'deleted_nodes': node_result.get('nodes_deleted', 0),
+                'success': True
+            }
+
+            logger.success(f"Graph cleared: {summary['deleted_nodes']} nodes, {summary['deleted_relationships']} relationships deleted")
+            return summary
+
+        except Exception as e:
+            error_msg = f"Failed to clear graph: {str(e)}"
+            logger.error(error_msg)
+            return {'success': False, 'error': error_msg}
+
+    async def __aenter__(self):
+        """Async context manager entry"""
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Async context manager exit"""
+        await self.disconnect()

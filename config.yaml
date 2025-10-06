@@ -1,0 +1,434 @@
+# D365 Knowledge Graph ETL Configuration
+
+# System Configuration
+system:
+  name: "D365 Knowledge Graph ETL"
+  version: "0.1.0"
+  environment: "${ENVIRONMENT:development}"
+  debug: ${DEBUG:false}
+
+# D365 Dataverse Configuration
+d365:
+  url: "${D365_URL}"
+  client_id: "${D365_CLIENT_ID}"
+  client_secret: "${D365_CLIENT_SECRET}"
+  authority: "${D365_AUTHORITY}"
+  scope: "${D365_SCOPE}"
+  api_version: "${D365_API_VERSION:v9.2}"
+  
+  # Alternative: Full connection string (fallback)
+  connection_string: "${DATAVERSE_CONNECTIONSTRING:}"
+  
+  # Request Configuration
+  batch_size: ${D365_BATCH_SIZE:1000}
+  timeout: 30
+  max_retries: 3
+  rate_limit: 6000  # requests per minute
+  
+  # Entities to Extract
+  entities:
+    - name: account
+      node_label: Account
+      primary_key: accountid
+      select_fields: 
+        - accountid
+        - name
+        - accountnumber
+        - emailaddress1
+        - telephone1
+        - address1_city
+        - address1_country
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: contact
+      node_label: Contact
+      primary_key: contactid
+      select_fields:
+        - contactid
+        - fullname
+        - firstname
+        - lastname
+        - emailaddress1
+        - telephone1
+        - _parentcustomerid_value
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: lead
+      node_label: Lead
+      primary_key: leadid
+      select_fields:
+        - leadid
+        - fullname
+        - companyname
+        - emailaddress1
+        - telephone1
+        - leadqualitycode
+        - leadstatus
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: opportunity
+      node_label: Opportunity
+      primary_key: opportunityid
+      select_fields:
+        - opportunityid
+        - name
+        - customerid
+        - estimatedvalue
+        - estimatedclosedate
+        - probability
+        - statecode
+        - statuscode
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: salesorder
+      node_label: Order
+      primary_key: salesorderid
+      select_fields:
+        - salesorderid
+        - name
+        - ordernumber
+        - customerid
+        - totalamount
+        - submitdate
+        - statecode
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: invoice
+      node_label: Invoice
+      primary_key: invoiceid
+      select_fields:
+        - invoiceid
+        - name
+        - invoicenumber
+        - customerid
+        - totalamount
+        - datedelivered
+        - statecode
+        - createdon
+        - modifiedon
+      track_changes: true
+      
+    - name: email
+      node_label: Email
+      primary_key: activityid
+      order_by: activityid
+      select_fields:
+        - activityid
+        - subject
+        - description
+        - actualstart
+        - statecode
+        - createdon
+        - modifiedon
+        - _regardingobjectid_value
+      expand_fields:
+        - regardingobjectid_account
+        - regardingobjectid_contact
+        - regardingobjectid_opportunity
+      track_changes: true
+      
+    - name: phonecall
+      node_label: PhoneCall
+      primary_key: activityid
+      order_by: activityid
+      select_fields:
+        - activityid
+        - subject
+        - description
+        - phonenumber
+        - actualstart
+        - actualdurationminutes
+        - statecode
+        - createdon
+        - modifiedon
+        - _regardingobjectid_value
+      expand_fields:
+        - regardingobjectid_account
+        - regardingobjectid_contact
+        - regardingobjectid_opportunity
+      track_changes: true
+      
+    - name: appointment
+      node_label: Appointment
+      primary_key: activityid
+      order_by: activityid
+      select_fields:
+        - activityid
+        - subject
+        - description
+        - location
+        - scheduledstart
+        - scheduledend
+        - actualstart
+        - actualend
+        - statecode
+        - createdon
+        - modifiedon
+        - _regardingobjectid_value
+      expand_fields:
+        - regardingobjectid_account
+        - regardingobjectid_contact
+        - regardingobjectid_opportunity
+      track_changes: true
+      
+    - name: annotation
+      node_label: Note
+      primary_key: annotationid
+      select_fields:
+        - annotationid
+        - subject
+        - notetext
+        - objectid
+        - objecttypecode
+        - createdon
+        - modifiedon
+      track_changes: true
+
+    - name: activityparty
+      node_label: ActivityParty
+      primary_key: activitypartyid
+      select_fields:
+        - activitypartyid
+        - _activityid_value
+        - _partyid_value
+        - participationtypemask
+        - addressused
+        - createdon
+        - modifiedon
+      track_changes: true
+
+# Neo4j Configuration
+neo4j:
+  uri: "${NEO4J_URI}"
+  username: "${NEO4J_USERNAME}"
+  password: "${NEO4J_PASSWORD}"
+  database: "${NEO4J_DATABASE:neo4j}"
+  
+  # Connection Pool Settings
+  connection_pool:
+    max_size: 50
+    connection_timeout: 30
+    max_lifetime: 3600
+    
+  # Query Settings
+  query:
+    timeout: 120
+    batch_size: ${ETL_BATCH_SIZE:1000}
+    
+  # Index Configuration
+  indexes:
+    - label: Account
+      property: accountid
+    - label: Contact
+      property: contactid
+    - label: Contact
+      property: emailaddress1
+    - label: Lead
+      property: leadid
+    - label: Opportunity
+      property: opportunityid
+    - label: Order
+      property: salesorderid
+    - label: Invoice
+      property: invoiceid
+    
+  # Constraints
+  constraints:
+    - label: Account
+      property: accountid
+      type: unique
+    - label: Contact
+      property: contactid
+      type: unique
+    - label: Lead
+      property: leadid
+      type: unique
+    - label: Opportunity
+      property: opportunityid
+      type: unique
+    - label: Order
+      property: salesorderid
+      type: unique
+    - label: Invoice
+      property: invoiceid
+      type: unique
+
+# Relationship Mapping
+relationships:
+  - name: WORKS_FOR
+    from_label: Contact
+    from_property: parentcustomerid
+    to_label: Account
+    to_property: accountid
+    
+  - name: HAS_OPPORTUNITY
+    from_label: Account
+    from_property: accountid
+    to_label: Opportunity
+    to_property: customerid
+    
+  - name: GENERATED_ORDER
+    from_label: Opportunity
+    from_property: opportunityid
+    to_label: Order
+    to_property: opportunityid
+    
+  - name: RESULTED_IN_INVOICE
+    from_label: Order
+    from_property: salesorderid
+    to_label: Invoice
+    to_property: salesorderid
+    
+  - name: REGARDING
+    from_label: Email
+    from_property: _regardingobjectid_value
+    to_label: "*"  # Polymorphic relationship
+    to_property: "*id"
+
+  - name: REGARDING
+    from_label: PhoneCall
+    from_property: _regardingobjectid_value
+    to_label: "*"
+    to_property: "*id"
+
+  - name: REGARDING
+    from_label: Appointment
+    from_property: _regardingobjectid_value
+    to_label: "*"
+    to_property: "*id"
+    
+  - name: HAS_NOTE
+    from_label: "*"
+    from_property: "*id"
+    to_label: Note
+    to_property: objectid
+
+# ETL Pipeline Configuration
+etl:
+  # Output Configuration
+  output:
+    format: "${OUTPUT_FORMAT:jsonl}"  # jsonl, parquet, json
+    compression: "${OUTPUT_COMPRESSION:none}"  # none, gzip, snappy (for parquet)
+
+  # Batch Processing
+  full_load:
+    batch_size: 5000
+    parallel_workers: ${ETL_PARALLEL_WORKERS:5}
+    checkpoint_interval: 10000
+    
+  incremental:
+    batch_size: 1000
+    sync_interval: 300  # seconds
+    lookback_window: 3600  # seconds
+    
+  # Error Handling
+  error_handling:
+    max_retries: ${ETL_RETRY_ATTEMPTS:3}
+    retry_delay: ${ETL_RETRY_DELAY:60}
+    dead_letter_queue: true
+    
+  # Performance
+  performance:
+    use_bulk_operations: true
+    enable_parallel_processing: true
+    cache_metadata: true
+    
+# Logging Configuration
+logging:
+  level: "${LOG_LEVEL:INFO}"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # File Logging
+  file:
+    enabled: true
+    path: "${LOG_FILE:logs/d365_kg_etl.log}"
+    max_size: "100MB"
+    backup_count: 10
+    
+  # Console Logging
+  console:
+    enabled: true
+    colorize: true
+    
+  # Structured Logging
+  structured:
+    enabled: false
+    format: "json"
+
+# Monitoring Configuration
+monitoring:
+  enabled: ${ENABLE_MONITORING:true}
+  
+  # Metrics
+  metrics:
+    enabled: true
+    port: ${METRICS_PORT:8000}
+    endpoint: "/metrics"
+    
+  # Health Check
+  health_check:
+    enabled: true
+    endpoint: "/health"
+    interval: 60
+    
+  # Alerting
+  alerting:
+    enabled: false
+    webhook_url: "${ALERT_WEBHOOK_URL:}"
+    
+  # Performance Tracking
+  performance:
+    track_query_time: true
+    track_memory_usage: true
+    track_api_calls: true
+
+# Data Quality Configuration
+data_quality:
+  # Validation Rules
+  validation:
+    check_required_fields: true
+    validate_email_format: true
+    validate_phone_format: true
+    check_referential_integrity: true
+    
+  # Data Cleansing
+  cleansing:
+    trim_whitespace: true
+    normalize_phone_numbers: true
+    standardize_dates: true
+    remove_duplicates: true
+    
+  # Quality Metrics
+  metrics:
+    track_completeness: true
+    track_uniqueness: true
+    track_consistency: true
+    track_accuracy: true
+
+# Scheduling Configuration
+scheduling:
+  # Full Load Schedule
+  full_load:
+    enabled: false
+    schedule: "0 2 * * SUN"  # Every Sunday at 2 AM
+    
+  # Incremental Sync
+  incremental:
+    enabled: true
+    schedule: "*/15 * * * *"  # Every 15 minutes
+    
+  # Maintenance Tasks
+  maintenance:
+    optimize_indexes: "0 3 * * *"  # Daily at 3 AM
+    cleanup_logs: "0 4 * * *"  # Daily at 4 AM
+    backup_config: "0 1 * * *"  # Daily at 1 AM
