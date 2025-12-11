@@ -8,36 +8,7 @@
 
 ## 💡 What Is This?
 
-Ever wished you could answer questions like:
-- "Show me all accounts connected to my top opportunity through emails and meetings"
-- "Which high-value customers haven't been contacted in 30 days?"
-- "Find all opportunities influenced by a specific contact across multiple accounts"
-
-**These insights are buried in your Dynamics 365 data, but traditional reports can't find them.**
-
 This tool automatically extracts your D365 data and transforms it into a **visual relationship map** in Neo4j, making complex patterns and hidden connections instantly discoverable.
-
-## 🎯 Who Is This For?
-
-- **D365 Administrators** frustrated by limited reporting capabilities
-- **Data Analysts** who need to discover hidden patterns in CRM data
-- **Python Developers** building custom analytics on top of D365
-- **Business Intelligence Teams** already using Neo4j or graph databases
-- **Sales Operations Teams** wanting deeper insight into customer relationships
-
-**Not sure if this is for you?** If you've ever spent hours creating complex D365 reports or wished you could "see" how your customers, opportunities, and activities connect, this tool is worth trying.
-
-## 🚀 What You Get
-
-### Traditional D365 Reporting vs. Knowledge Graph Analytics
-
-| Question | D365 Reports | Knowledge Graph |
-|----------|--------------|-----------------|
-| "Find all contacts at Account X" | ✅ Easy | ✅ Easy |
-| "Show accounts with no activity in 30 days" | ✅ Possible with views | ✅ Simple query |
-| "Find opportunities influenced by Contact Y across multiple accounts" | ❌ Very difficult | ✅ One query |
-| "Map all relationships between top 10 accounts" | ❌ Nearly impossible | ✅ Visual in seconds |
-| "Discover hidden patterns in customer interactions" | ❌ Manual analysis required | ✅ Automated |
 
 ### What This Pipeline Does
 
