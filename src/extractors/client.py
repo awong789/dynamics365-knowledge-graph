@@ -131,7 +131,37 @@ class D365Client:
         if self._session:
             await self._session.close()
             self._session = None
-    
+
+    def _pluralize_entity_name(self, entity_name: str) -> str:
+        """
+        Pluralize D365 entity name for Web API endpoint.
+
+        Handles special pluralization rules:
+        - Entity names ending in 'y' become 'ies' (e.g., activityparty -> activityparties)
+        - Most other entities just add 's' (e.g., account -> accounts)
+
+        Args:
+            entity_name: Singular entity name (e.g., 'account', 'activityparty')
+
+        Returns:
+            Pluralized entity name for API endpoint
+        """
+        if not entity_name:
+            return entity_name
+
+        # Handle special case: entity names ending in 'y'
+        if entity_name.endswith('y'):
+            # Check if the letter before 'y' is a consonant
+            if len(entity_name) > 1 and entity_name[-2] not in 'aeiou':
+                return entity_name[:-1] + 'ies'
+
+        # Handle entity names ending in 's', 'x', 'z', 'ch', 'sh'
+        if entity_name.endswith(('s', 'x', 'z')) or entity_name.endswith(('ch', 'sh')):
+            return entity_name + 'es'
+
+        # Default: just add 's'
+        return entity_name + 's'
+
     async def _get_access_token(self) -> str:
         """Get valid access token, refreshing if necessary"""
         current_time = time.time()
@@ -345,7 +375,7 @@ class D365Client:
         page_size: Optional[int] = None
     ) -> RequestResult:
         """Get records from a specific entity with OData query options"""
-        
+
         # Build query parameters
         params = {}
 
@@ -357,22 +387,31 @@ class D365Client:
 
         if filter_query:
             params['$filter'] = filter_query
-        
+
         if order_by:
             params['$orderby'] = order_by
-        
+
         if top is not None:
             params['$top'] = str(top)
-        
-        # Prepare headers for page size preference
+
+        # Prepare headers for page size preference and OData annotations
         headers = {}
+        prefer_directives = []
+
+        # Request OData annotations for lookup fields (entity type metadata)
+        prefer_directives.append('odata.include-annotations="Microsoft.Dynamics.CRM.lookuplogicalname"')
+
         if page_size is not None:
             # Use Prefer header for page size (max 5000)
             page_size = min(page_size, 5000)
-            headers['Prefer'] = f'odata.maxpagesize={page_size}'
-        
+            prefer_directives.append(f'odata.maxpagesize={page_size}')
+
+        # Combine multiple Prefer directives with comma
+        if prefer_directives:
+            headers['Prefer'] = ','.join(prefer_directives)
+
         # Make request
-        endpoint = f"{entity_name}s"  # Pluralize entity name for API
+        endpoint = self._pluralize_entity_name(entity_name)
         return await self.get(endpoint, params=params, headers=headers)
     
     async def get_entity_record(
@@ -382,12 +421,12 @@ class D365Client:
         select_fields: Optional[List[str]] = None
     ) -> RequestResult:
         """Get a specific record by ID"""
-        
+
         params = {}
         if select_fields:
             params['$select'] = ','.join(select_fields)
-        
-        endpoint = f"{entity_name}s({record_id})"
+
+        endpoint = f"{self._pluralize_entity_name(entity_name)}({record_id})"
         return await self.get(endpoint, params=params)
     
     async def get_all_records_paginated(

@@ -15,6 +15,9 @@ from loguru import logger
 from .neo4j_connection import Neo4jConnectionManager
 from .node_loader import NodeLoader, NodeLoadingResult
 from .relationship_loader import RelationshipLoader, RelationshipLoadingResult
+from .relationship_builder_from_nodes import NodeRelationshipBuilder
+from .activityparty_transformer import ActivityPartyTransformer
+from .activity_id_mapper import ActivityIdMapper
 from ..transformers.graph_transformer import GraphTransformationResult, TransformationResult
 
 
@@ -59,6 +62,8 @@ class Neo4jLoader:
         self.connection_manager = connection_manager or Neo4jConnectionManager()
         self.node_loader = NodeLoader(self.connection_manager)
         self.relationship_loader = RelationshipLoader(self.connection_manager)
+        self.relationship_builder = NodeRelationshipBuilder()
+        self.activityparty_transformer = ActivityPartyTransformer()
 
     async def connect(self) -> bool:
         """Connect to Neo4j database"""
@@ -213,9 +218,10 @@ class Neo4jLoader:
                         jsonl_files = list(entity_dir.glob("*.jsonl"))
                         files_to_process.extend(parquet_files + json_files + jsonl_files)
             else:
-                # Get data files but exclude summary files
+                # Get data files but exclude summary and metadata files
                 parquet_files = list(data_directory.glob("**/*.parquet"))
-                json_files = [f for f in data_directory.glob("**/*.json") if f.name != "summary.json"]
+                json_files = [f for f in data_directory.glob("**/*.json")
+                             if f.name not in ("summary.json", "metadata.json")]
                 jsonl_files = list(data_directory.glob("**/*.jsonl"))
                 files_to_process = parquet_files + json_files + jsonl_files
 
@@ -225,6 +231,10 @@ class Neo4jLoader:
             # Group files by entity
             files_by_entity = {}
             for file_path in files_to_process:
+                # Skip metadata files at root level
+                if file_path.name in ("metadata.json", "summary.json"):
+                    continue
+
                 # Extract entity name from path structure
                 if file_path.parent.name != data_directory.name:
                     entity_name = file_path.parent.name
@@ -236,8 +246,32 @@ class Neo4jLoader:
                     files_by_entity[entity_name] = []
                 files_by_entity[entity_name].append(file_path)
 
+            # Build activity ID to type mapping first (needed for ActivityParty transformation)
+            logger.info("Building activity ID to type mappings...")
+            activity_mapper = ActivityIdMapper()
+            activity_mapper.load_mappings_from_files(data_directory)
+
+            # Collect ActivityParty records for relationship transformation
+            activityparty_records = []
+
             # Load each entity
             for entity_name, files in files_by_entity.items():
+                # Skip ActivityParty - we'll transform them into relationships instead
+                if entity_name == 'activityparty':
+                    logger.info(f"Collecting {len(files)} ActivityParty files for relationship transformation")
+                    for file_path in files:
+                        try:
+                            records = self._read_nodes_from_file(file_path)
+                            activityparty_records.extend(records)
+                        except Exception as e:
+                            logger.warning(f"Could not read ActivityParty file {file_path}: {e}")
+                    # Mark as successful without creating nodes
+                    entity_result = EntityLoadingResult(entity_name=entity_name, success=True)
+                    entity_results[entity_name] = entity_result
+                    stats.total_entities += 1
+                    stats.successful_entities += 1
+                    continue
+
                 logger.info(f"Loading entity {entity_name} from {len(files)} files")
 
                 entity_result = EntityLoadingResult(entity_name=entity_name)
@@ -276,11 +310,71 @@ class Neo4jLoader:
                     if entity_result.error_message:
                         stats.errors.append(f"{entity_name}: {entity_result.error_message}")
 
+            # After loading all nodes, build and load relationships
+            logger.info("Building relationships from loaded nodes...")
+            try:
+                all_relationships = []
+
+                # Re-read node data from files for relationship building (skip activityparty)
+                all_loaded_nodes = []
+                for entity_name, file_paths in files_by_entity.items():
+                    if entity_name == 'activityparty':
+                        continue  # Already collected above
+                    for file_path in file_paths:
+                        try:
+                            nodes = self._read_nodes_from_file(file_path)
+                            all_loaded_nodes.extend(nodes)
+                        except Exception as e:
+                            logger.warning(f"Could not read {file_path} for relationship building: {e}")
+
+                # Build relationships from node lookup fields
+                if all_loaded_nodes:
+                    logger.info(f"Building relationships from {len(all_loaded_nodes)} nodes...")
+                    relationships = self.relationship_builder.build_relationships_from_nodes(all_loaded_nodes)
+                    all_relationships.extend(relationships)
+                    logger.info(f"Built {len(relationships)} lookup-based relationships")
+                else:
+                    logger.warning("No nodes available for relationship building")
+
+                # Transform ActivityParty records into relationships
+                if activityparty_records:
+                    logger.info(f"Transforming {len(activityparty_records)} ActivityParty records into relationships...")
+                    # Create transformer with activity mapper
+                    activityparty_transformer = ActivityPartyTransformer(activity_mapper=activity_mapper)
+                    activityparty_rels = activityparty_transformer.transform_activityparty_records(activityparty_records)
+                    all_relationships.extend(activityparty_rels)
+                    logger.info(f"Generated {len(activityparty_rels)} activity-participant relationships")
+
+                    # Log mapping stats
+                    stats_dict = activity_mapper.get_stats()
+                    logger.info(f"Activity mapping stats: {stats_dict['total_mapped']} activities mapped "
+                               f"({stats_dict['email_count']} emails, {stats_dict['phonecall_count']} calls, "
+                               f"{stats_dict['appointment_count']} appointments)")
+
+                # Load all relationships
+                if all_relationships:
+                    logger.info(f"Loading {len(all_relationships)} total relationships into Neo4j...")
+                    # Load relationships in batches
+                    for i in range(0, len(all_relationships), self.connection_manager.config.batch_size):
+                        batch = all_relationships[i:i + self.connection_manager.config.batch_size]
+                        rel_result = self.relationship_loader.load_relationships_from_records(batch, "D365_RELATIONSHIPS")
+
+                        if rel_result:
+                            stats.total_relationships_loaded += rel_result.stats.successful_loads
+
+                    logger.success(f"Loaded {stats.total_relationships_loaded} relationships")
+                else:
+                    logger.info("No relationships to load")
+
+            except Exception as e:
+                logger.error(f"Error during relationship loading: {e}")
+                stats.errors.append(f"Relationship loading error: {str(e)}")
+
             end_time = time.time()
             stats.loading_time_seconds = end_time - start_time
 
             logger.success(f"Completed file-based loading: {stats.successful_entities}/{stats.total_entities} entities, "
-                          f"{stats.total_nodes_loaded} nodes loaded")
+                          f"{stats.total_nodes_loaded} nodes loaded, {stats.total_relationships_loaded} relationships loaded")
 
         except Exception as e:
             error_msg = f"Critical error during file-based loading: {str(e)}"
@@ -297,6 +391,41 @@ class Neo4jLoader:
                 'loading_mode': 'file_based'
             }
         )
+
+    def _read_nodes_from_file(self, file_path: Path) -> List[Dict[str, Any]]:
+        """Read node data from a file (JSON/JSONL/Parquet)"""
+        import json
+
+        nodes = []
+        file_suffix = file_path.suffix.lower()
+
+        try:
+            if file_suffix == '.jsonl':
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    for line in f:
+                        if line.strip():
+                            nodes.append(json.loads(line))
+            elif file_suffix == '.json':
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        nodes = data
+                    else:
+                        nodes = [data]
+            elif file_suffix == '.parquet':
+                try:
+                    import pandas as pd
+                    df = pd.read_parquet(file_path)
+                    nodes = df.to_dict('records')
+                except ImportError:
+                    logger.warning(f"Pandas not available, cannot read parquet file: {file_path}")
+            else:
+                logger.warning(f"Unsupported file format: {file_suffix}")
+
+        except Exception as e:
+            logger.error(f"Error reading nodes from {file_path}: {e}")
+
+        return nodes
 
     def get_graph_stats(self) -> Dict[str, Any]:
         """Get current graph statistics"""

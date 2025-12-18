@@ -56,15 +56,19 @@ class AccountExtractor(BaseExtractor):
         # Parse address information
         if 'address1_city' in transformed_record or 'address1_country' in transformed_record:
             address_parts = []
-            
-            city = transformed_record.get('address1_city', '').strip()
-            country = transformed_record.get('address1_country', '').strip()
-            
+
+            city = transformed_record.get('address1_city')
+            country = transformed_record.get('address1_country')
+
             if city:
-                address_parts.append(city)
+                city = str(city).strip()
+                if city:
+                    address_parts.append(city)
             if country:
-                address_parts.append(country)
-            
+                country = str(country).strip()
+                if country:
+                    address_parts.append(country)
+
             if address_parts:
                 transformed_record['location_summary'] = ', '.join(address_parts)
         
@@ -137,18 +141,23 @@ class AccountExtractor(BaseExtractor):
         # Call parent validation first
         if not super().validate_record(record):
             return False
-        
+
         # Account-specific validation
-        account_name = record.get('name', '').strip()
+        account_name = record.get('name')
         if not account_name:
             logger.warning(f"Account {record.get('accountid')} has no name")
             return False
-        
+
+        account_name = str(account_name).strip()
+        if not account_name:
+            logger.warning(f"Account {record.get('accountid')} has empty name")
+            return False
+
         # Check for suspicious data patterns
         if len(account_name) < 2:
             logger.warning(f"Account {record.get('accountid')} has very short name: {account_name}")
             return False
-        
+
         return True
     
     async def get_accounts_by_city(self, city: str) -> int:

@@ -30,7 +30,7 @@ d365:
     - name: account
       node_label: Account
       primary_key: accountid
-      select_fields: 
+      select_fields:
         - accountid
         - name
         - accountnumber
@@ -38,8 +38,10 @@ d365:
         - telephone1
         - address1_city
         - address1_country
+        - statecode
         - createdon
         - modifiedon
+      filter_query: "statecode eq 0"
       track_changes: true
       
     - name: contact
@@ -53,8 +55,10 @@ d365:
         - emailaddress1
         - telephone1
         - _parentcustomerid_value
+        - statecode
         - createdon
         - modifiedon
+      filter_query: "statecode eq 0"
       track_changes: true
       
     - name: lead
@@ -67,7 +71,8 @@ d365:
         - emailaddress1
         - telephone1
         - leadqualitycode
-        - leadstatus
+        - statecode
+        - statuscode
         - createdon
         - modifiedon
       track_changes: true
@@ -78,10 +83,10 @@ d365:
       select_fields:
         - opportunityid
         - name
-        - customerid
+        - _customerid_value
         - estimatedvalue
         - estimatedclosedate
-        - probability
+        - closeprobability
         - statecode
         - statuscode
         - createdon
@@ -95,7 +100,7 @@ d365:
         - salesorderid
         - name
         - ordernumber
-        - customerid
+        - _customerid_value
         - totalamount
         - submitdate
         - statecode
@@ -110,7 +115,7 @@ d365:
         - invoiceid
         - name
         - invoicenumber
-        - customerid
+        - _customerid_value
         - totalamount
         - datedelivered
         - statecode
@@ -188,7 +193,7 @@ d365:
         - annotationid
         - subject
         - notetext
-        - objectid
+        - _objectid_value
         - objecttypecode
         - createdon
         - modifiedon
@@ -203,9 +208,7 @@ d365:
         - _partyid_value
         - participationtypemask
         - addressused
-        - createdon
-        - modifiedon
-      track_changes: true
+      track_changes: false
 
 # Neo4j Configuration
 neo4j:

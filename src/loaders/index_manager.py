@@ -84,10 +84,44 @@ class IndexManager:
 
         logger.info("Creating all indexes and constraints from configuration")
 
-        # Create indexes
+        # Create constraints FIRST (they automatically create indexes)
+        # This prevents the "index already exists" error
+        constraint_properties = set()  # Track which properties have constraints
+
+        if 'neo4j' in self.config and 'constraints' in self.config['neo4j']:
+            for constraint_config in self.config['neo4j']['constraints']:
+                try:
+                    constraint_def = ConstraintDefinition(
+                        label=constraint_config['label'],
+                        property=constraint_config['property'],
+                        constraint_type=constraint_config['type'],
+                        name=constraint_config.get('name')
+                    )
+
+                    result = self.create_constraint(constraint_def)
+                    if result['success']:
+                        stats.constraints_created += 1
+                        # Track this property to skip creating redundant index
+                        constraint_properties.add((constraint_config['label'], constraint_config['property']))
+                    else:
+                        stats.failed_operations += 1
+                        stats.errors.append(f"Constraint creation failed: {result['error']}")
+
+                except Exception as e:
+                    stats.failed_operations += 1
+                    error_msg = f"Failed to create constraint for {constraint_config}: {str(e)}"
+                    stats.errors.append(error_msg)
+                    logger.error(error_msg)
+
+        # Create indexes (skip those that already have constraints)
         if 'neo4j' in self.config and 'indexes' in self.config['neo4j']:
             for index_config in self.config['neo4j']['indexes']:
                 try:
+                    # Skip if this property already has a constraint
+                    if (index_config['label'], index_config['property']) in constraint_properties:
+                        logger.debug(f"Skipping index for {index_config['label']}.{index_config['property']} - constraint already exists")
+                        continue
+
                     index_def = IndexDefinition(
                         label=index_config['label'],
                         property=index_config['property'],
@@ -105,30 +139,6 @@ class IndexManager:
                 except Exception as e:
                     stats.failed_operations += 1
                     error_msg = f"Failed to create index for {index_config}: {str(e)}"
-                    stats.errors.append(error_msg)
-                    logger.error(error_msg)
-
-        # Create constraints
-        if 'neo4j' in self.config and 'constraints' in self.config['neo4j']:
-            for constraint_config in self.config['neo4j']['constraints']:
-                try:
-                    constraint_def = ConstraintDefinition(
-                        label=constraint_config['label'],
-                        property=constraint_config['property'],
-                        constraint_type=constraint_config['type'],
-                        name=constraint_config.get('name')
-                    )
-
-                    result = self.create_constraint(constraint_def)
-                    if result['success']:
-                        stats.constraints_created += 1
-                    else:
-                        stats.failed_operations += 1
-                        stats.errors.append(f"Constraint creation failed: {result['error']}")
-
-                except Exception as e:
-                    stats.failed_operations += 1
-                    error_msg = f"Failed to create constraint for {constraint_config}: {str(e)}"
                     stats.errors.append(error_msg)
                     logger.error(error_msg)
 
@@ -195,11 +205,46 @@ class IndexManager:
             # Check if constraint already exists
             existing_constraints = self.list_constraints()
             for existing in existing_constraints:
+                # Match by label and property (type can vary in format between config and Neo4j)
                 if (existing['label'] == constraint_def.label and
-                    existing['property'] == constraint_def.property and
-                    existing['type'] == constraint_def.constraint_type):
-                    logger.info(f"Constraint already exists: {constraint_name}")
-                    return {'success': True, 'message': 'Constraint already exists', 'existed': True}
+                    existing['property'] == constraint_def.property):
+                    # Constraint exists - check if it's the same type
+                    existing_type = existing['type'].upper()
+                    requested_type = constraint_def.constraint_type.upper()
+
+                    # Map common type aliases
+                    if requested_type == 'UNIQUE' and 'UNIQUENESS' in existing_type:
+                        logger.info(f"Constraint already exists: {constraint_name}")
+                        return {'success': True, 'message': 'Constraint already exists', 'existed': True}
+                    elif existing_type == requested_type:
+                        logger.info(f"Constraint already exists: {constraint_name}")
+                        return {'success': True, 'message': 'Constraint already exists', 'existed': True}
+
+            # Check for conflicting indexes and drop them (only regular indexes, not constraint-owned ones)
+            existing_indexes = self.list_indexes()
+            for existing in existing_indexes:
+                if (existing['label'] == constraint_def.label and
+                    existing['property'] == constraint_def.property):
+                    # Check if this index belongs to a constraint - if so, skip it
+                    is_constraint_index = any(
+                        c['label'] == constraint_def.label and
+                        c['property'] == constraint_def.property
+                        for c in existing_constraints
+                    )
+
+                    if is_constraint_index:
+                        logger.debug(f"Skipping index {existing.get('name')} - belongs to existing constraint")
+                        continue
+
+                    # Drop the conflicting regular index
+                    drop_index_name = existing.get('name', f"idx_{constraint_def.label.lower()}_{constraint_def.property.lower()}")
+                    logger.info(f"Dropping conflicting index {drop_index_name} before creating constraint")
+                    try:
+                        drop_query = f"DROP INDEX {drop_index_name}"
+                        self.connection_manager.execute_write_query(drop_query)
+                        logger.info(f"✔ Dropped index: {drop_index_name}")
+                    except Exception as drop_error:
+                        logger.warning(f"Failed to drop index {drop_index_name}: {drop_error}")
 
             # Create the constraint based on type
             if constraint_def.constraint_type.lower() == 'unique':

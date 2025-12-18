@@ -161,24 +161,33 @@ class BaseExtractor(ABC):
     def transform_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
         """Transform a raw D365 record for graph loading"""
         entity_config = self.get_entity_config()
-        
+
         # Create base transformed record
         transformed = {
             'entity_type': entity_config.node_label,
             'source_system': 'D365',
             'extracted_at': datetime.utcnow().isoformat()
         }
-        
+
         # Copy configured fields
         for field in entity_config.select_fields:
             if field in record:
                 value = record[field]
                 # Handle special D365 field types
                 transformed[field] = self._transform_field_value(field, value)
-        
+
+                # For lookup fields (_fieldname_value), also capture the entity type from OData annotations
+                if field.startswith('_') and field.endswith('_value'):
+                    # D365 provides lookup metadata in format: _fieldname_value@Microsoft.Dynamics.CRM.lookuplogicalname
+                    lookup_type_key = f"{field}@Microsoft.Dynamics.CRM.lookuplogicalname"
+                    if lookup_type_key in record:
+                        # Store the target entity type for relationship building
+                        transformed[f"{field}@entitytype"] = record[lookup_type_key]
+                        logger.debug(f"Captured lookup type for {field}: {record[lookup_type_key]}")
+
         # Add any custom transformations
         transformed = self.apply_custom_transformations(transformed, record)
-        
+
         return transformed
     
     def _transform_field_value(self, field_name: str, value: Any) -> Any:
@@ -235,10 +244,10 @@ class BaseExtractor(ABC):
         entity_name = entity_config.name
         
         logger.info(f"Starting {mode} extraction for {entity_name}")
-        
-        # Build filter query
-        filter_query = custom_filter
-        
+
+        # Build filter query - priority: custom_filter > entity_config.filter_query
+        filter_query = custom_filter or entity_config.filter_query
+
         if mode == 'incremental' and entity_config.track_changes:
             incremental_filter = self.create_incremental_filter(last_modified)
             if filter_query:
@@ -246,6 +255,9 @@ class BaseExtractor(ABC):
             else:
                 filter_query = incremental_filter
             logger.info(f"Using incremental filter: {incremental_filter}")
+
+        if filter_query:
+            logger.info(f"Applying filter: {filter_query}")
         
         # Extract records using pagination
         total_records = 0

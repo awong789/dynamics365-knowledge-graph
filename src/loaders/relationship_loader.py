@@ -63,7 +63,15 @@ class RelationshipLoader:
             'email': 'Email',
             'phonecall': 'PhoneCall',
             'appointment': 'Appointment',
-            'annotation': 'Note'
+            'annotation': 'Note',
+            'activityparty': 'ActivityParty',
+            # Additional D365 entity types that may appear in relationships
+            'activitypointer': 'Activity',
+            'systemuser': 'SystemUser',
+            'incident': 'Case',
+            'campaign': 'Campaign',
+            'equipment': 'Equipment',
+            'quote': 'Quote'
         }
 
         # Common D365 polymorphic relationship patterns
@@ -266,44 +274,52 @@ class RelationshipLoader:
                 from_label = self.entity_to_label_mapping.get(rel.from_entity_type, rel.from_entity_type.title())
                 to_label = self.entity_to_label_mapping.get(rel.to_entity_type, rel.to_entity_type.title())
 
+                # Use individual relationship type if specified, otherwise use batch type
+                rel_type = rel.relationship_type if rel.relationship_type else relationship_type
+
                 rel_data.append({
                     'from_id': str(rel.from_id),
                     'to_id': str(rel.to_id),
                     'from_label': from_label,
                     'to_label': to_label,
+                    'relationship_type': rel_type,
                     'properties': rel.properties or {}
                 })
 
-            # Use UNWIND with dynamic labels
-            cypher_query = f"""
+            # Use UNWIND with dynamic labels and relationship types
+            cypher_query = """
             UNWIND $relationships AS relData
-            CALL {{
+            CALL {
                 WITH relData
                 CALL apoc.cypher.doIt(
-                    'MATCH (from:' + relData.from_label + ' {{id: $from_id}}) ' +
-                    'MATCH (to:' + relData.to_label + ' {{id: $to_id}}) ' +
-                    'MERGE (from)-[r:{relationship_type}]->(to) ' +
+                    'MATCH (from:' + relData.from_label + ' {id: $from_id}) ' +
+                    'MATCH (to:' + relData.to_label + ' {id: $to_id}) ' +
+                    'MERGE (from)-[r:' + relData.relationship_type + ']->(to) ' +
                     'SET r += $properties, r.created_at = datetime(), r.etl_batch_id = $batch_id ' +
                     'RETURN count(r) as rels_created',
-                    {{from_id: relData.from_id, to_id: relData.to_id,
-                      properties: relData.properties, batch_id: $batch_id}}
+                    {from_id: relData.from_id, to_id: relData.to_id,
+                      properties: relData.properties, batch_id: $batch_id}
                 ) YIELD value
                 RETURN value.rels_created as created
-            }}
+            }
             RETURN sum(created) as total_created
             """
 
             # Fallback query if APOC is not available
-            fallback_query = f"""
+            # Note: This requires Neo4j 4.4+ for dynamic relationship types
+            fallback_query = """
             UNWIND $relationships AS relData
-            MATCH (from {{id: relData.from_id}})
-            MATCH (to {{id: relData.to_id}})
-            WHERE relData.from_label IN labels(from) AND relData.to_label IN labels(to)
-            MERGE (from)-[r:{relationship_type}]->(to)
-            SET r += relData.properties,
-                r.created_at = datetime(),
-                r.etl_batch_id = $batch_id
-            RETURN count(r) as relationships_created
+            CALL {
+                WITH relData
+                MATCH (from {id: relData.from_id})
+                MATCH (to {id: relData.to_id})
+                WHERE relData.from_label IN labels(from) AND relData.to_label IN labels(to)
+                CALL apoc.create.relationship(from, relData.relationship_type, relData.properties, to) YIELD rel
+                SET rel.created_at = datetime(),
+                    rel.etl_batch_id = $batch_id
+                RETURN count(rel) as created
+            }
+            RETURN sum(created) as relationships_created
             """
 
             parameters = {
@@ -362,6 +378,9 @@ class RelationshipLoader:
         # Process each polymorphic relationship individually for better error handling
         for rel in relationships:
             try:
+                # Use individual relationship type if specified, otherwise use batch type
+                rel_type = rel.relationship_type if rel.relationship_type else relationship_type
+
                 # Determine target node type dynamically
                 target_query = """
                 MATCH (target {id: $target_id})
@@ -376,18 +395,18 @@ class RelationshipLoader:
                     failed_loads += 1
                     error_msg = f"Target node not found for polymorphic relationship: {rel.to_id}"
                     errors.append(error_msg)
-                    failed_ids.add(f"{rel.from_id}_{relationship_type}_{rel.to_id}")
+                    failed_ids.add(f"{rel.from_id}_{rel_type}_{rel.to_id}")
                     continue
 
                 target_labels = target_result[0]['target_labels']
                 from_label = self.entity_to_label_mapping.get(rel.from_entity_type, rel.from_entity_type.title())
 
-                # Create the relationship
+                # Create the relationship with dynamic type
                 rel_query = f"""
                 MATCH (from:{from_label} {{id: $from_id}})
                 MATCH (to {{id: $to_id}})
                 WHERE $target_labels = labels(to)
-                MERGE (from)-[r:{relationship_type}]->(to)
+                MERGE (from)-[r:{rel_type}]->(to)
                 SET r += $properties,
                     r.created_at = datetime(),
                     r.etl_batch_id = $batch_id,
@@ -405,10 +424,10 @@ class RelationshipLoader:
 
                 if rel_result.get('relationships_created', 0) > 0:
                     successful_loads += 1
-                    loaded_ids.add(f"{rel.from_id}_{relationship_type}_{rel.to_id}")
+                    loaded_ids.add(f"{rel.from_id}_{rel_type}_{rel.to_id}")
                 else:
                     failed_loads += 1
-                    failed_ids.add(f"{rel.from_id}_{relationship_type}_{rel.to_id}")
+                    failed_ids.add(f"{rel.from_id}_{rel_type}_{rel.to_id}")
 
             except Exception as e:
                 failed_loads += 1

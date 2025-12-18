@@ -98,8 +98,9 @@ class ActivityPartyExtractor(BaseExtractor):
             transformed_record['has_party'] = False
 
         # Handle address used (email address or phone number)
-        address_used = transformed_record.get('addressused', '').strip()
+        address_used = transformed_record.get('addressused')
         if address_used:
+            address_used = str(address_used).strip()
             transformed_record['address_formatted'] = address_used
             # Detect address type
             if '@' in address_used:

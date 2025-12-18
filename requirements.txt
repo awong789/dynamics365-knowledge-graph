@@ -14,6 +14,25 @@ azure-identity==1.15.0
 # Neo4j
 neo4j==5.15.0
 
+# Neo4j GraphRAG for LLM-based KG extraction
+neo4j-graphrag==0.1.0
+
+# LLM providers for annotation KG extraction
+openai==1.6.1
+anthropic==0.8.1
+
+# Text processing and NLP
+beautifulsoup4==4.12.2
+lxml==5.1.0
+html2text==2020.1.16
+
+# Fuzzy matching for entity linking
+fuzzywuzzy==0.18.0
+rapidfuzz==3.14.3  # Faster alternative to python-Levenshtein (Windows compatible)
+
+# Rate limiting
+ratelimit==2.2.1
+
 # Data Processing - Windows compatible versions
 pandas>=2.0.0,<2.2.0
 numpy>=1.24.0,<1.27.0  

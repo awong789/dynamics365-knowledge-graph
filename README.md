@@ -1,48 +1,26 @@
 # D365 Knowledge Graph Construction
 
-> **Automated ETL pipeline that extracts Dynamics 365 data and loads it into Neo4j for powerful relationship analytics**
+> **Transform your Dynamics 365 CRM into knowledge graph for advanced analytics and relationship discovery**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Status: Beta](https://img.shields.io/badge/status-beta-orange.svg)]()
+## 🎯 Problem
 
-## 💡 What Is This?
+Due to the nature of query languange, there are limitation for LLMs to extract meaning and relationship within traditional record based system. Knowledge graph has been proven to improve the accuracy and reduced hallucination when presented with multi-part questioning that requires connecting dots across system.
 
-This tool automatically extracts your D365 data and transforms it into a **visual relationship map** in Neo4j, making complex patterns and hidden connections instantly discoverable.
+https://neo4j.com/blog/genai/knowledge-graph-llm-multi-hop-reasoning/
 
-### What This Pipeline Does
+**This automated ETL pipeline transforms D365 into a Neo4j knowledge graph**, unlocking powerful graph analytics, relationship discovery, and AI-powered insights that are impossible with traditional relational queries.
 
-```
-Dynamics 365 → Extract → Transform → Neo4j Graph Database
-     ↓            ↓           ↓              ↓
-  Accounts    OAuth 2.0   Business      Powerful
-  Contacts    API Calls   Rules &      Relationship
-  Leads       Async       Validation    Queries &
-  Activities  Processing  Mapping       Analytics
-```
+## 🎯 Project Goals
 
-**In Simple Terms:**
-1. Connects to your D365 instance securely
-2. Pulls data from 10+ entity types (Accounts, Contacts, Opportunities, Activities, etc.)
-3. Transforms it into a graph structure
-4. Loads it into Neo4j where you can query and visualize relationships
+This project builds a comprehensive knowledge graph from Microsoft Dynamics 365 data using Neo4j Aura DB. The system extracts, transforms, and loads D365 entities and their relationships into a graph database, enabling advanced analytics, relationship discovery, and intelligent querying capabilities.
 
-## 🎯 Core Capabilities
-
-### What's Included (75% Complete - Beta)
-- ✅ **Secure D365 Connection**: OAuth 2.0 authentication with automatic token refresh
-- ✅ **10 Entity Types**: Accounts, Contacts, Leads, Opportunities, Orders, Invoices, Emails, Calls, Appointments, Notes
-- ✅ **Smart Extraction**: Async processing with rate limiting and error handling
-- ✅ **Data Quality**: 50+ business rules validate and standardize your data
-- ✅ **Relationship Mapping**: Automatically discovers and preserves connections between entities
-- ✅ **Batch & Incremental**: Full historical loads or real-time updates
-- ✅ **Easy Setup**: Works on Windows, Mac, and Linux with simple configuration
-
-### What's Coming Soon (Phase 3 - Planned)
-- ⏳ **Neo4j Loading**: Complete the final step to load transformed data into Neo4j
-- ⏳ **Sample Queries**: Pre-built queries for common business questions
-- ⏳ **Visualization Guide**: How to visualize your data in Neo4j Browser
-- ⏳ **Performance Benchmarks**: Speed and capacity testing
+### Primary Objectives
+- **Data Integration**: Extract data from Dynamics 365 Dataverse
+- **Graph Transformation**: Convert relational D365 data into a property graph model
+- **Relationship Preservation**: Maintain all existing D365 relationships in the knowledge graph
+- **Extract meaning from text and description**: Extract relationship from text in notes, email, and relates them to entity
+- **Real-time Synchronization**: Keep the knowledge graph updated with D365 changes
+- **Scalable Architecture**: Build a robust, maintainable, and scalable ETL pipeline
 
 ## 🚀 Core Functionality
 
@@ -63,24 +41,34 @@ Dynamics 365 → Extract → Transform → Neo4j Graph Database
 - **Business Rules Engine**: Entity-specific transformations and formatting
 - **Multi-Entity Support**: Unified transformation pipeline for all 10 entities
 
-### 3. Supported D365 Entities (10 Total)
-- **Core Business Entities**: 
+### 3. Neo4j Loading ✅ **COMPLETE**
+- **Connection Management**: Async Neo4j driver with connection pooling
+- **Batch Loading**: UNWIND-based batch operations for optimal performance
+- **Node Creation**: MERGE operations for idempotency (prevents duplicates)
+- **Relationship Loading**: Polymorphic relationship handling
+- **File Support**: Direct loading from Parquet, JSON, JSONL files
+- **Index Management**: Automatic constraint and index creation
+- **Data Validation**: Pre-load validation with quality checks
+
+### 4. Supported D365 Entities (11 Total)
+- **Core Business Entities**:
   - Account (Companies/Organizations)
-  - Contact (Individual Persons) 
+  - Contact (Individual Persons)
   - Lead (Sales Prospects)
-- **Sales Transaction Entities**: 
+- **Sales Transaction Entities**:
   - Opportunity (Sales Deals)
   - Order (Sales Orders)
   - Invoice (Financial Invoices)
-- **Communication Activity Entities**: 
+- **Communication Activity Entities**:
   - Email (Email Communications)
   - PhoneCall (Phone Call Activities)
   - Appointment (Scheduled Meetings)
-- **Content Entities**: 
+  - **ActivityParty (Activity Participants - Senders/Recipients)** ✨ NEW
+- **Content Entities**:
   - Note/Annotation (Notes, Attachments, Comments)
 - **Extensibility**: Framework supports custom D365 entities
 
-### 4. Knowledge Graph Operations
+### 5. Knowledge Graph Operations
 - Batch loading of historical data
 - Real-time incremental updates
 - Data quality validation
@@ -145,116 +133,77 @@ D365KGConstruct/
 - **Containerization**: Docker
 - **CI/CD**: GitHub Actions / Azure DevOps
 
-## ⚡ Quick Start (5 Minutes)
+## 🚦 Quick Start
 
-### Prerequisites
+1. **Clone the Repository**
+   ```bash
+   git clone <repository-url>
+   cd D365KGConstruct
+   ```
 
-Before you begin, you'll need:
-- **Python 3.10 or higher** ([Download](https://www.python.org/downloads/))
-- **Dynamics 365 Access**:
-  - Your D365 instance URL (e.g., `https://yourorg.crm.dynamics.com`)
-  - OAuth 2.0 credentials (Client ID, Client Secret, Tenant ID)
-  - [How to get D365 credentials](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/authenticate-oauth)
-- **Neo4j Database** (Optional for Phase 3):
-  - Free account at [Neo4j Aura](https://neo4j.com/cloud/aura/)
-
-**Don't have Neo4j yet?** That's okay! You can still extract and transform data. Neo4j is only needed for the final loading step.
-
-### Installation
-
-**1. Clone the Repository**
-```bash
-git clone https://github.com/awong789/dynamics365-knowledge-graph.git
-cd dynamics365-knowledge-graph
-```
-
-**2. Set Up Python Environment**
-
-<details>
-<summary><b>Windows Users</b> (Click to expand)</summary>
-
-```bash
-# Create virtual environment
-python -m venv venv
-venv\Scripts\activate
-
-# Quick install (recommended)
-install_windows.bat
-
-# OR manual install
-pip install -r requirements-minimal.txt
-```
-</details>
-
-<details>
-<summary><b>Mac/Linux Users</b> (Click to expand)</summary>
-
-```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-```
-</details>
-
-**3. Configure Your Credentials**
-
-```bash
-# Copy the example configuration
-cp .env.example .env
-
-# Edit .env with your credentials
-# You'll need:
-#   - D365_URL (your Dynamics 365 instance URL)
-#   - D365_CLIENT_ID (from Azure AD app registration)
-#   - D365_CLIENT_SECRET (from Azure AD app registration)
-#   - D365_AUTHORITY (your Azure AD tenant)
-```
-
-**4. Test Your Connection**
-
-```bash
-# Verify D365 connection
-python -m src.cli test-connection --service d365
-
-# You should see: ✔ Successfully connected to D365!
-```
-
-**5. Extract Your First Data**
-
-```bash
-# Extract accounts from your D365 instance
-python -m src.cli extract --entity=account --mode=full
-
-# You should see:
-# ✔ Connected to D365
-# ✔ Extracting accounts...
-# ✔ Saved 150 accounts to output/extract/account/
-```
-
-**🎉 Congratulations!** You just extracted your first D365 data. The data is now saved as files in the `output/` directory.
-
-### What's Next?
-
-**For Current Version (Beta):**
-- Extract other entities: `contact`, `lead`, `opportunity`, `salesorder`, etc.
-- Transform the data: `python -m src.cli transform`
-- View the extracted data in the `output/` folder
-
-**Coming in Phase 3:**
-- Load data into Neo4j
-- Run graph queries to discover relationships
-- Visualize your data as a knowledge graph
-
-### All Extraction Commands
-
-```bash
-# Multi-Entity Extraction (All 10 entities in one run)
-python -m src.cli extract --mode=full                # Extract ALL entities
-python -m src.cli extract --mode=incremental         # Incremental multi-entity
+2. **Set Up Environment**
    
+   **Windows Users (Recommended):**
+   ```bash
+   python -m venv venv
+   venv\Scripts\activate
+   install_windows.bat
+   ```
+   
+   **Linux/Mac Users:**
+   ```bash
+   python -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   ```
+   
+   **Manual Windows Installation (if batch fails):**
+   ```bash
+   python -m venv venv
+   venv\Scripts\activate
+   
+   # Install minimal packages (always works)
+   pip install -r requirements-minimal.txt
+   
+   # Try to install additional packages (optional)
+   pip install pydantic neo4j pandas numpy pyarrow
+   
+   # Note: System will work with minimal packages using JSON storage
+   ```
+   
+   **Quick Test Installation:**
+   ```bash
+   pip install -r requirements-minimal.txt
+   python -m src.cli --help
+   ```
+
+3. **Configure Credentials**
+   ```bash
+   cp .env.example .env
+   # Edit .env with your D365 and Neo4j credentials
+   ```
+
+4. **Verify Connectivity**
+   ```bash
+   # Test all connections (D365 + Neo4j)
+   python -m src.cli test-connection
+   
+   # Test specific connections
+   python -m src.cli test-connection --service neo4j    # Neo4j AuraDB only
+   python -m src.cli test-connection --service d365     # D365 Dataverse only
+   ```
+
+5. **Initialize Neo4j Schema**
+   ```bash
+   python -m src.cli init
+   ```
+
+6. **Extract Data from D365 to Files**
+   ```bash
+   # Multi-Entity Extraction (All 11 entities in one run)
+   python -m src.cli extract --mode=full                # Extract ALL entities
+   python -m src.cli extract --mode=incremental         # Incremental multi-entity
+
    # Single Entity Extraction
    python -m src.cli extract --entity=account --mode=full       # Accounts only
    python -m src.cli extract --entity=contact --mode=full       # Contacts only
@@ -265,15 +214,16 @@ python -m src.cli extract --mode=incremental         # Incremental multi-entity
    python -m src.cli extract --entity=email --mode=full         # Emails only
    python -m src.cli extract --entity=phonecall --mode=full     # Phone calls only
    python -m src.cli extract --entity=appointment --mode=full   # Appointments only
+   python -m src.cli extract --entity=activityparty --mode=full # Activity participants only
    python -m src.cli extract --entity=annotation --mode=full    # Notes/attachments only
-   
+
    # Custom output directory
    python -m src.cli extract --output-dir=custom/path --mode=full
-   
+
    # Output structure for multi-entity extraction:
    # /output/extract/{run_id}/
    # ├── account/batch_001.parquet
-   # ├── contact/batch_001.parquet  
+   # ├── contact/batch_001.parquet
    # ├── lead/batch_001.parquet
    # ├── opportunity/batch_001.parquet
    # ├── salesorder/batch_001.parquet
@@ -281,14 +231,46 @@ python -m src.cli extract --mode=incremental         # Incremental multi-entity
    # ├── email/batch_001.parquet
    # ├── phonecall/batch_001.parquet
    # ├── appointment/batch_001.parquet
+   # ├── activityparty/batch_001.parquet  # Links activities to contacts
    # └── annotation/batch_001.parquet
    ```
 
-7. **Run Complete ETL Pipeline**
+7. **Load Extracted Data to Neo4j**
    ```bash
-   python -m src.cli run --mode=full         # Full ETL pipeline (initial load)
-   python -m src.cli run --mode=incremental # Incremental ETL pipeline
-   python -m src.cli run --dry-run          # Dry run without making changes
+   # Load all entities from extraction directory
+   python -m src.cli load --source output/extract/{run_id}
+
+   # Load specific entity only
+   python -m src.cli load --source output/extract/{run_id} --entity=account
+
+   # Clear existing graph before loading (careful!)
+   python -m src.cli load --source output/extract/{run_id} --clear-first
+
+   # Custom batch size for loading
+   python -m src.cli load --source output/extract/{run_id} --batch-size=500
+
+   # Create indexes and constraints only (no data loading)
+   python -m src.cli load --source output/extract/{run_id} --indexes-only
+
+   # Supported file formats: Parquet, JSON, JSONL
+   # The loader automatically detects and processes all formats
+   ```
+
+8. **Run Complete ETL Pipeline**
+   ```bash
+   # Full pipeline: Extract → Transform → Load
+   python -m src.cli run --mode=full         # Complete ETL (initial load)
+   python -m src.cli run --mode=incremental  # Incremental ETL pipeline
+   python -m src.cli run --dry-run           # Dry run without making changes
+
+   # Pipeline with options
+   python -m src.cli run --mode=full --clear-graph      # Clear graph before loading
+   python -m src.cli run --mode=full --entity=account   # Single entity pipeline
+
+   # Skip specific phases
+   python -m src.cli run --skip-extract      # Use existing extracted files
+   python -m src.cli run --skip-transform    # Skip transformation phase
+   python -m src.cli run --skip-load         # Extract and transform only
    ```
 
 ## 📊 Key Features
@@ -297,6 +279,7 @@ python -m src.cli extract --mode=incremental         # Incremental multi-entity
 - Automatically discovers and maps D365 relationships
 - Handles polymorphic relationships (regarding, customer)
 - Preserves relationship attributes and metadata
+- **ActivityParty Support**: Links activities (emails, calls, appointments) to participants with role information (Sender, Recipient, Organizer, etc.)
 
 ### Data Quality Assurance
 - Validation of data completeness
@@ -335,99 +318,24 @@ D365 Dataverse → Extraction Layer → Transformation Engine → Neo4j Loader �
 6. **Fraud Detection**: Identify suspicious patterns through graph algorithms
 7. **Master Data Management**: Maintain a single source of truth for entity relationships
 
-## ❓ Frequently Asked Questions
-
-<details>
-<summary><b>Do I need to know graph databases to use this?</b></summary>
-
-No! This tool handles the complexity of converting your D365 data into a graph format. You can start by just extracting and exploring your data. Learning Neo4j and graph queries can come later.
-</details>
-
-<details>
-<summary><b>Will this work with my D365 customizations?</b></summary>
-
-The current version supports standard D365 entities. Custom entities can be added by extending the configuration in `config.yaml`. We're working on automatic custom entity discovery.
-</details>
-
-<details>
-<summary><b>How much does this cost to run?</b></summary>
-
-- **This tool**: Free and open source (MIT License)
-- **D365 Access**: You need existing D365 access (uses your current license)
-- **Neo4j**: Free tier available on [Neo4j Aura](https://neo4j.com/cloud/aura/) (good for testing)
-- **Hosting**: Can run on your laptop or a cloud VM
-</details>
-
-<details>
-<summary><b>How long does extraction take?</b></summary>
-
-Depends on your data volume:
-- 1,000 records: ~1-2 minutes
-- 10,000 records: ~10-15 minutes
-- 100,000 records: ~1-2 hours
-
-The tool uses async processing and batching to maximize speed while respecting D365 API rate limits.
-</details>
-
-<details>
-<summary><b>Can I use this in production?</b></summary>
-
-The extraction and transformation modules are stable (Phase 2 complete). The Neo4j loading module (Phase 3) is in development. Test thoroughly before using in production.
-</details>
-
-<details>
-<summary><b>What permissions do I need in D365?</b></summary>
-
-You need:
-- Read access to the entities you want to extract
-- Azure AD app registration with API permissions for Dynamics CRM
-- Client credentials (Client ID, Client Secret, Tenant ID)
-
-See the [Microsoft documentation](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/authenticate-oauth) for setup details.
-</details>
-
-<details>
-<summary><b>Can I contribute to this project?</b></summary>
-
-Yes! We welcome contributions. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. Good first issues will be labeled in the Issues tab.
-</details>
-
 ## 🤝 Contributing
 
-We'd love your help making this tool better! Whether you're:
-- Fixing bugs
-- Adding new features
-- Improving documentation
-- Sharing feedback
-
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-**Ways to contribute:**
-- ⭐ Star this repo if you find it useful
-- 🐛 Report bugs by creating an issue
-- 💡 Suggest features in the Issues tab
-- 📖 Improve documentation
-- 🔧 Submit pull requests
+Please refer to [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on how to contribute to this project.
 
 ## 📝 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-## 📞 Support & Community
+## 📞 Support
 
-**Need Help?**
-- 📖 Check the [Documentation](documents/)
-- 💬 Create an [Issue](https://github.com/awong789/dynamics365-knowledge-graph/issues)
-- 🐛 Report bugs using the bug report template
-
-**Want to Connect?**
-- ⭐ Star this repo to stay updated
-- 👀 Watch for releases and updates
-- 🔔 Enable notifications for important announcements
+For questions, issues, or suggestions:
+- Create an issue in the GitHub repository
+- Contact the development team at [team-email]
+- Refer to the [documentation](documents/) for detailed guides
 
 ## 🏁 Project Status
 
-**Current Version: 0.2.0 (Beta) - Phase 2 Complete** ✅
+**Current Version: 0.3.0 (Beta) - Phase 3 Complete** ✅
 
 ### ✅ Phase 1: Foundation (100% Complete)
 - [x] Project structure setup
@@ -438,10 +346,11 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ### ✅ Phase 2: Core Development (100% Complete)
 - [x] **Data Extraction Module**
   - [x] Async D365 client with MSAL authentication
-  - [x] Multi-entity extraction (10 D365 entities)
+  - [x] Multi-entity extraction (11 D365 entities including ActivityParty)
   - [x] File-based storage (Parquet/JSON)
   - [x] Pagination handling (@odata.nextLink)
   - [x] Rate limiting and error handling
+  - [x] Entity name pluralization with English grammar rules
 - [x] **Transformation Module**
   - [x] Schema mapping (D365 → Neo4j)
   - [x] Field transformation and validation
@@ -449,21 +358,35 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
   - [x] Business rules engine (50+ rules)
   - [x] Data quality scoring
 
-### 🚧 Phase 3: Loading Module (In Progress - Next Priority)
-- [ ] Neo4j connection manager
-- [ ] Node creation logic
-- [ ] Relationship creation logic
-- [ ] Batch processing
-- [ ] Index management
+### ✅ Phase 3: Loading Module (100% Complete)
+- [x] Neo4j connection manager with async driver
+- [x] Node creation logic with MERGE operations
+- [x] Relationship creation logic (polymorphic support)
+- [x] Batch processing with UNWIND queries
+- [x] Index and constraint management
+- [x] File-based loading (Parquet/JSON/JSONL)
+- [x] Data validation and quality checks
+- [x] Complete CLI integration
 
 ### 📋 Upcoming Phases
 - [ ] Pipeline orchestration (Airflow/Prefect)
-- [ ] Incremental sync mechanism
+- [ ] Enhanced incremental sync mechanism
 - [ ] Testing suite completion
 - [ ] Performance optimization
 - [ ] Production deployment
+- [ ] Relationship loading enhancement
+- [ ] Advanced graph analytics
 
-**Overall Progress: 75% Complete**
+**Overall Progress: 90% Complete**
+
+## 🔧 Recent Updates
+
+### December 11, 2025 - ActivityParty Extraction Fix
+- **Fixed**: Entity name pluralization bug (`activityparty` → `activityparties`)
+- **Fixed**: Invalid field configuration for ActivityParty entity
+- **Fixed**: Null handling in ActivityParty transformation
+- **Added**: 11th entity support (ActivityParty) for activity-to-participant relationships
+- **Result**: Successfully extracts sender/recipient/organizer relationships for emails, calls, and appointments
 
 ---
-*Last Updated: October 2024*
+*Last Updated: December 18, 2025*
