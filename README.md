@@ -2,13 +2,17 @@
 
 > **Transform your Dynamics 365 CRM into knowledge graph for advanced analytics and relationship discovery**
 
-## 🎯 Problem
+## 🎯 Problem 
 
 Due to the nature of query languange, there are limitation for LLMs to extract meaning and relationship within traditional record based system. Knowledge graph has been proven to improve the accuracy and reduced hallucination when presented with multi-part questioning that requires connecting dots across system.
 
 https://neo4j.com/blog/genai/knowledge-graph-llm-multi-hop-reasoning/
 
 **This automated ETL pipeline transforms D365 into a Neo4j knowledge graph**, unlocking powerful graph analytics, relationship discovery, and AI-powered insights that are impossible with traditional relational queries.
+
+<img src="./documents/preview.png" alt="Preview functionality" style="width:70%; height:auto;">
+
+
 
 ## 🎯 Project Goals
 
@@ -142,39 +146,48 @@ D365KGConstruct/
    ```
 
 2. **Set Up Environment**
-   
+
    **Windows Users (Recommended):**
    ```bash
+   # Option 1: Quick setup (use if starting fresh)
+   reset_venv.bat
+   venv\Scripts\activate
+   pip install -r requirements.txt
+
+   # Option 2: Manual setup
    python -m venv venv
    venv\Scripts\activate
-   install_windows.bat
+   pip install -r requirements.txt
    ```
-   
+
+   **If Virtual Environment is Broken:**
+   ```bash
+   # This fixes "Unable to create process" errors
+   reset_venv.bat
+   venv\Scripts\activate
+   pip install -r requirements-minimal.txt
+   ```
+
    **Linux/Mac Users:**
    ```bash
    python -m venv venv
    source venv/bin/activate
    pip install -r requirements.txt
    ```
-   
-   **Manual Windows Installation (if batch fails):**
-   ```bash
-   python -m venv venv
-   venv\Scripts\activate
-   
-   # Install minimal packages (always works)
-   pip install -r requirements-minimal.txt
-   
-   # Try to install additional packages (optional)
-   pip install pydantic neo4j pandas numpy pyarrow
-   
-   # Note: System will work with minimal packages using JSON storage
-   ```
-   
-   **Quick Test Installation:**
+
+   **Minimal Installation (Core Features Only):**
    ```bash
    pip install -r requirements-minimal.txt
    python -m src.cli --help
+   # Note: System works with minimal packages using JSON storage
+   ```
+
+   **For Annotation Enrichment (Optional):**
+   ```bash
+   # After activating venv
+   install_enrichment.bat   # Windows
+   # Or manually:
+   pip install neo4j-graphrag openai beautifulsoup4 html2text
    ```
 
 3. **Configure Credentials**
@@ -243,6 +256,12 @@ D365KGConstruct/
    # Load specific entity only
    python -m src.cli load --source output/extract/{run_id} --entity=account
 
+   # Load annotations WITH entity extraction from text (using LLMs)
+   python -m src.cli load --source output/extract/{run_id} --entity=annotation --enrich
+
+   # Test annotation enrichment with sample (cost-effective)
+   python -m src.cli load --source output/extract/{run_id} --entity=annotation --enrich --enrich-sample=10
+
    # Clear existing graph before loading (careful!)
    python -m src.cli load --source output/extract/{run_id} --clear-first
 
@@ -267,11 +286,82 @@ D365KGConstruct/
    python -m src.cli run --mode=full --clear-graph      # Clear graph before loading
    python -m src.cli run --mode=full --entity=account   # Single entity pipeline
 
+   # Extract annotations AND enrich with LLM entity extraction
+   python -m src.cli run --mode=full --entity=annotation --enrich
+
+   # Test annotation enrichment with sample (10 annotations)
+   python -m src.cli run --mode=full --entity=annotation --enrich --enrich-sample=10
+
    # Skip specific phases
    python -m src.cli run --skip-extract      # Use existing extracted files
    python -m src.cli run --skip-transform    # Skip transformation phase
    python -m src.cli run --skip-load         # Extract and transform only
    ```
+
+9. **Activity Text Enrichment with LLM** ✨ NEW
+   ```bash
+   # The --enrich flag enables LLM-based entity extraction from activity text
+   # Works on: Annotations (notetext), PhoneCalls (description), Appointments (description)
+   # Extracts: Entities (Person, Company, Product, etc.) and relationships (WORKS_FOR, FOUNDED_BY, etc.)
+
+   # Enrich ALL activities (annotations + phonecalls + appointments)
+   python -m src.cli load --source output/extract/{run_id} --enrich
+
+   # Enrich specific activity type only
+   python -m src.cli load --source output/extract/{run_id} --entity=phonecall --enrich
+   python -m src.cli load --source output/extract/{run_id} --entity=appointment --enrich
+   python -m src.cli load --source output/extract/{run_id} --entity=annotation --enrich
+
+   # Test with sample before full processing (cost-effective, 10 records per entity type)
+   python -m src.cli load --source output/extract/{run_id} --enrich --enrich-sample=10
+
+   # Full ETL with enrichment in one command
+   python -m src.cli run --mode=full --enrich
+
+   # Requirements:
+   # - Set OPENAI_API_KEY environment variable
+   # - Install: pip install neo4j-graphrag openai beautifulsoup4 html2text
+   # - Configure: config/annotation_kg_schema.yaml (optional)
+
+   # Output (written directly to Neo4j by SimpleKGPipeline):
+   # - :Company, :Person, :Product, :Technology, :Location nodes (LLM-extracted)
+   # - Relationships: WORKS_FOR, FOUNDED_BY, PARTNERED_WITH, etc.
+   # - Super-labels automatically applied: :BusinessEntity, :PersonEntity
+
+   # Example: Enrich phone call that mentions "Ivan Komashinsky purchased My Course (ABC111)"
+   # Creates: Person node "Ivan Komashinsky", Product node "My Course (ABC111)"
+   # Relationship: (Ivan)-[:PURCHASED]->(My Course)
+   ```
+
+10. **Apply Ontology Super-Labels** ✨ NEW
+    ```bash
+    # Apply BusinessEntity and PersonEntity super-labels to existing nodes
+    # This enables querying across entity type synonyms (Company/Account, Person/Contact)
+    python -m src.cli apply-ontology
+
+    # What it does:
+    # - Adds :BusinessEntity label to both :Account (D365) and :Company (LLM) nodes
+    # - Adds :PersonEntity label to both :Contact (D365) and :Person (LLM) nodes
+    # - Sets source property to track data origin (D365 vs LLM)
+
+    # Example queries after applying ontology:
+    # Find all business entities (both D365 Accounts and LLM-extracted Companies)
+    MATCH (n:BusinessEntity {name: "Coho Winery"}) 
+   OPTIONAL MATCH (n)-[r]-(related)
+   RETURN n, r, related
+
+    # Find all person entities (both D365 Contacts and LLM-extracted Persons)
+    MATCH (n:PersonEntity) RETURN n.name, n.source LIMIT 10
+
+    # See docs/ontology_and_entity_resolution.md for full documentation
+    ```
+
+## QUICK RUN
+```bash
+python -m src.cli init
+python -m src.cli extract --mode=full   
+python -m src.cli load --source .\output\extract\full_2025-12-18_180701\ --enrich --clear-first
+```
 
 ## 📊 Key Features
 
@@ -381,6 +471,18 @@ For questions, issues, or suggestions:
 
 ## 🔧 Recent Updates
 
+### December 19, 2025 - Multi-Entity Enrichment & Ontology
+- **Extended**: LLM enrichment now supports PhoneCall and Appointment entities (not just Annotations)
+- **Added**: `extract_from_activity()` method for generic activity text enrichment
+- **Enhanced**: Single `--enrich` flag automatically processes all activity types
+- **Added**: `apply-ontology` CLI command for semantic entity alignment
+- **Feature**: Automatic super-label application (BusinessEntity, PersonEntity)
+- **Fixed**: Critical bug in super-label application (wrong query execution mode)
+- **Enhanced**: `execute_write_query` now supports returning data with `return_data` parameter
+- **Result**: Extract entities from phone call descriptions, appointment notes, and annotations
+- **Result**: Query across entity type synonyms (Company/Account, Person/Contact)
+- **Documentation**: Complete ontology guide in `docs/ontology_and_entity_resolution.md`
+
 ### December 11, 2025 - ActivityParty Extraction Fix
 - **Fixed**: Entity name pluralization bug (`activityparty` → `activityparties`)
 - **Fixed**: Invalid field configuration for ActivityParty entity
@@ -389,4 +491,4 @@ For questions, issues, or suggestions:
 - **Result**: Successfully extracts sender/recipient/organizer relationships for emails, calls, and appointments
 
 ---
-*Last Updated: December 18, 2025*
+*Last Updated: December 19, 2025*

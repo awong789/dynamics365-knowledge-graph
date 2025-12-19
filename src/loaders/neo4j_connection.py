@@ -224,7 +224,7 @@ class Neo4jConnectionManager:
         return []  # Should never reach here
 
     def execute_write_query(self, query: str, parameters: Optional[Dict[str, Any]] = None,
-                           retry_attempts: int = 3) -> Dict[str, Any]:
+                           retry_attempts: int = 3, return_data: bool = False) -> Dict[str, Any]:
         """
         Execute a write query with retry logic
 
@@ -232,9 +232,10 @@ class Neo4jConnectionManager:
             query: Cypher write query to execute
             parameters: Query parameters
             retry_attempts: Number of retry attempts for transient errors
+            return_data: If True, return both data and summary; if False, return only summary
 
         Returns:
-            Query execution summary
+            Query execution summary (and optionally data if return_data=True)
         """
         parameters = parameters or {}
 
@@ -243,15 +244,30 @@ class Neo4jConnectionManager:
                 with self.session() as session:
                     def _execute_write(tx):
                         result = tx.run(query, parameters)
-                        summary = result.consume()
-                        return {
-                            'nodes_created': summary.counters.nodes_created,
-                            'nodes_deleted': summary.counters.nodes_deleted,
-                            'relationships_created': summary.counters.relationships_created,
-                            'relationships_deleted': summary.counters.relationships_deleted,
-                            'properties_set': summary.counters.properties_set,
-                            'query_time': summary.result_available_after + summary.result_consumed_after
-                        }
+
+                        if return_data:
+                            # Get data before consuming
+                            data = [record.data() for record in result]
+                            summary = result.consume()
+                            return {
+                                'data': data,
+                                'nodes_created': summary.counters.nodes_created,
+                                'nodes_deleted': summary.counters.nodes_deleted,
+                                'relationships_created': summary.counters.relationships_created,
+                                'relationships_deleted': summary.counters.relationships_deleted,
+                                'properties_set': summary.counters.properties_set,
+                                'query_time': summary.result_available_after + summary.result_consumed_after
+                            }
+                        else:
+                            summary = result.consume()
+                            return {
+                                'nodes_created': summary.counters.nodes_created,
+                                'nodes_deleted': summary.counters.nodes_deleted,
+                                'relationships_created': summary.counters.relationships_created,
+                                'relationships_deleted': summary.counters.relationships_deleted,
+                                'properties_set': summary.counters.properties_set,
+                                'query_time': summary.result_available_after + summary.result_consumed_after
+                            }
 
                     result = session.execute_write(_execute_write)
                     self.stats.total_queries += 1

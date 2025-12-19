@@ -1,0 +1,647 @@
+# Annotation Knowledge Graph Extraction Schema
+# Configuration for extracting entities and relationships from D365 annotation notetext
+# using Neo4j GraphRAG SimpleKGPipeline with LLM-based extraction
+
+# Schema Version
+version: "1.0.0"
+description: "Schema for extracting knowledge graphs from D365 annotation text using LLMs"
+
+# LLM Configuration
+llm:
+  # Provider: openai, azure, anthropic, or bedrock
+  provider: "${ANNOTATION_KG_LLM_PROVIDER:openai}"
+
+  # OpenAI Configuration
+  openai:
+    model: "${ANNOTATION_KG_OPENAI_MODEL:gpt-4o-mini}"  # gpt-4o-mini ($0.15/1M input, $0.60/1M output)
+    api_key: "${OPENAI_API_KEY}"
+    temperature: 0.0  # Deterministic extraction
+    max_tokens: 2000
+
+  # Azure OpenAI Configuration (alternative)
+  azure:
+    model: "${ANNOTATION_KG_AZURE_MODEL:gpt-4o-mini}"
+    api_key: "${AZURE_OPENAI_API_KEY}"
+    endpoint: "${AZURE_OPENAI_ENDPOINT}"
+    api_version: "2024-02-15-preview"
+    temperature: 0.0
+    max_tokens: 2000
+
+  # Anthropic Configuration (alternative)
+  anthropic:
+    model: "${ANNOTATION_KG_ANTHROPIC_MODEL:claude-3-haiku-20240307}"
+    api_key: "${ANTHROPIC_API_KEY}"
+    temperature: 0.0
+    max_tokens: 2000
+
+# Embedding Configuration
+embeddings:
+  provider: "${ANNOTATION_KG_EMBEDDING_PROVIDER:openai}"
+
+  openai:
+    model: "${ANNOTATION_KG_EMBEDDING_MODEL:text-embedding-3-small}"  # $0.02/1M tokens, 1536 dimensions
+    api_key: "${OPENAI_API_KEY}"
+    dimensions: 1536
+
+  azure:
+    model: "${ANNOTATION_KG_AZURE_EMBEDDING_MODEL:text-embedding-3-small}"
+    api_key: "${AZURE_OPENAI_API_KEY}"
+    endpoint: "${AZURE_OPENAI_ENDPOINT}"
+    api_version: "2024-02-15-preview"
+    dimensions: 1536
+
+# Entity Schema - Types of entities to extract from annotation text
+entities:
+  # People and Organizations
+  - type: Person
+    description: "Individual people mentioned in notes (founders, employees, contacts, executives)"
+    examples:
+      - "John Smith, CEO"
+      - "Sarah Johnson"
+      - "Dr. Michael Chen, CTO"
+    properties:
+      - name
+      - title
+      - role
+      - email
+      - phone
+    link_to_d365:
+      entity: Contact
+      match_fields: ["fullname", "firstname + lastname", "emailaddress1"]
+      create_relationship: SAME_AS
+      confidence_threshold: 0.85
+
+  - type: Company
+    description: "Organizations, businesses, corporations, and companies mentioned"
+    examples:
+      - "Coho Winery"
+      - "Microsoft Corporation"
+      - "ABC Manufacturing Ltd."
+    properties:
+      - name
+      - industry
+      - location
+      - website
+    link_to_d365:
+      entity: Account
+      match_fields: ["name", "emailaddress1"]
+      create_relationship: SAME_AS
+      confidence_threshold: 0.90
+
+  - type: Product
+    description: "Products, services, or solutions mentioned"
+    examples:
+      - "CRM System"
+      - "Enterprise Software License"
+      - "Consulting Services Package"
+    properties:
+      - name
+      - category
+      - version
+      - price
+
+  - type: Technology
+    description: "Technologies, platforms, tools, or software mentioned"
+    examples:
+      - "Salesforce"
+      - "Microsoft Dynamics 365"
+      - "Python"
+      - "Azure Cloud"
+    properties:
+      - name
+      - category
+      - vendor
+      - version
+
+  # Locations
+  - type: Location
+    description: "Physical locations, cities, countries, addresses, or regions"
+    examples:
+      - "San Francisco, CA"
+      - "United States"
+      - "123 Main Street, Seattle"
+    properties:
+      - name
+      - type  # city, country, address, region
+      - coordinates
+
+  # Events and Projects
+  - type: Event
+    description: "Events, meetings, conferences, or significant occurrences"
+    examples:
+      - "Q3 Sales Review Meeting"
+      - "Product Launch Event"
+      - "Annual Conference 2024"
+    properties:
+      - name
+      - date
+      - location
+      - type
+
+  - type: Project
+    description: "Projects, initiatives, campaigns, or programs"
+    examples:
+      - "Digital Transformation Initiative"
+      - "Q4 Marketing Campaign"
+      - "CRM Migration Project"
+    properties:
+      - name
+      - status
+      - start_date
+      - end_date
+      - budget
+
+  # Business Concepts
+  - type: Deal
+    description: "Business deals, transactions, agreements, or opportunities mentioned"
+    examples:
+      - "$50K Software License Deal"
+      - "Partnership Agreement"
+      - "Q4 Enterprise Opportunity"
+    properties:
+      - name
+      - value
+      - status
+      - close_date
+    link_to_d365:
+      entity: Opportunity
+      match_fields: ["name", "estimatedvalue"]
+      create_relationship: MENTIONED_IN_NOTE
+      confidence_threshold: 0.80
+
+  - type: Issue
+    description: "Problems, concerns, challenges, or issues mentioned"
+    examples:
+      - "Login authentication error"
+      - "Customer complaint about billing"
+      - "Performance bottleneck in reporting"
+    properties:
+      - name
+      - severity
+      - status
+      - category
+
+  # Documents and Assets
+  - type: Document
+    description: "Documents, contracts, proposals, or files referenced"
+    examples:
+      - "Master Service Agreement"
+      - "Q3 Proposal Document"
+      - "Technical Specification v2.1"
+    properties:
+      - name
+      - type
+      - version
+      - date
+
+# Relationship Schema - Types of relationships to extract
+relationships:
+  # People-Company Relationships
+  - type: WORKS_FOR
+    description: "Person works for or is employed by a company"
+    from_entity: Person
+    to_entity: Company
+    examples:
+      - "John Smith works for Microsoft"
+      - "Sarah is CEO of Coho Winery"
+    properties:
+      - role
+      - title
+      - start_date
+
+  - type: FOUNDED_BY
+    description: "Company was founded by a person"
+    from_entity: Company
+    to_entity: Person
+    examples:
+      - "Coho Winery was founded by Michael Chen"
+    properties:
+      - founding_date
+      - role
+
+  - type: MANAGES
+    description: "Person manages or leads another person or organization"
+    from_entity: Person
+    to_entity: [Person, Company, Project]
+    examples:
+      - "Sarah manages the sales team"
+      - "John oversees the CRM project"
+
+  # Technology and Product Relationships
+  - type: USES
+    description: "Entity uses a technology, product, or tool"
+    from_entity: [Company, Person, Project]
+    to_entity: [Technology, Product]
+    examples:
+      - "Company uses Salesforce CRM"
+      - "Project requires Azure infrastructure"
+    properties:
+      - usage_type
+      - since_date
+
+  - type: PROVIDES
+    description: "Company provides a product or service"
+    from_entity: Company
+    to_entity: [Product, Technology]
+    examples:
+      - "Microsoft provides Dynamics 365"
+    properties:
+      - offering_type
+
+  - type: COMPETES_WITH
+    description: "Company or product competes with another"
+    from_entity: [Company, Product]
+    to_entity: [Company, Product]
+    examples:
+      - "Salesforce competes with Dynamics 365"
+
+  # Location Relationships
+  - type: LOCATED_IN
+    description: "Entity is located in a location"
+    from_entity: [Company, Person, Event]
+    to_entity: Location
+    examples:
+      - "Coho Winery is located in Napa Valley"
+      - "Conference held in San Francisco"
+    properties:
+      - location_type  # headquarters, branch, office
+
+  - type: OPERATES_IN
+    description: "Company operates or does business in a location"
+    from_entity: Company
+    to_entity: Location
+    examples:
+      - "Company operates in Asia Pacific region"
+
+  # Event and Project Relationships
+  - type: PARTICIPATED_IN
+    description: "Person or company participated in an event"
+    from_entity: [Person, Company]
+    to_entity: Event
+    examples:
+      - "John attended the product launch"
+    properties:
+      - role
+      - participation_type
+
+  - type: WORKS_ON
+    description: "Person works on a project"
+    from_entity: Person
+    to_entity: Project
+    examples:
+      - "Sarah leads the digital transformation project"
+    properties:
+      - role
+      - start_date
+
+  # Deal and Business Relationships
+  - type: INVOLVED_IN
+    description: "Person or company involved in a deal or opportunity"
+    from_entity: [Person, Company]
+    to_entity: Deal
+    examples:
+      - "John negotiated the $50K software deal"
+    properties:
+      - role
+
+  - type: HAS_ISSUE
+    description: "Entity has or reported an issue"
+    from_entity: [Company, Person, Product, Technology]
+    to_entity: Issue
+    examples:
+      - "Customer reported login authentication error"
+    properties:
+      - reported_date
+      - severity
+
+  - type: RELATED_TO
+    description: "Document or issue is related to an entity"
+    from_entity: [Document, Issue]
+    to_entity: [Company, Person, Project, Deal, Product]
+    examples:
+      - "Proposal document related to Q4 opportunity"
+
+  # Knowledge and Expertise
+  - type: KNOWS_ABOUT
+    description: "Person has knowledge or expertise about a topic"
+    from_entity: Person
+    to_entity: [Technology, Product, Project]
+    examples:
+      - "John is expert in Azure cloud architecture"
+    properties:
+      - expertise_level
+
+  - type: MENTIONED_WITH
+    description: "Generic co-mention relationship when specific type unclear"
+    from_entity: "*"  # Any entity
+    to_entity: "*"   # Any entity
+    examples:
+      - "Microsoft and Salesforce mentioned together"
+    properties:
+      - context
+      - mention_count
+
+# Extraction Configuration
+extraction:
+  # Text preprocessing
+  preprocessing:
+    clean_html: true
+    remove_empty_lines: true
+    max_text_length: 10000  # Truncate very long notes
+    min_text_length: 50     # Skip very short notes
+
+  # Entity extraction prompts
+  entity_extraction:
+    prompt_template: |
+      Extract structured entities from the following text.
+
+      Entity types to extract:
+      {entity_types}
+
+      Text to analyze:
+      {text}
+
+      Extract all entities mentioned in the text and their properties.
+      Focus on factual information explicitly stated in the text.
+
+    max_entities_per_text: 50
+    confidence_threshold: 0.7
+
+  # Relationship extraction prompts
+  relationship_extraction:
+    prompt_template: |
+      Extract relationships between entities in the following text.
+
+      Relationship types to extract:
+      {relationship_types}
+
+      Entities found:
+      {entities}
+
+      Text:
+      {text}
+
+      Extract explicit relationships stated in the text.
+      Only include relationships with clear evidence.
+
+    max_relationships_per_text: 50
+    confidence_threshold: 0.7
+
+  # Entity resolution and deduplication
+  entity_resolution:
+    enabled: true
+    merge_threshold: 0.90  # Fuzzy match threshold for merging entities
+    merge_on_fields:
+      Person: ["name"]
+      Company: ["name"]
+      Product: ["name"]
+      Technology: ["name"]
+      Location: ["name"]
+
+  # Context enrichment - Add D365 context to extraction
+  context_enrichment:
+    enabled: true
+    include_annotation_metadata: true
+    include_parent_entity_info: true
+    max_context_length: 500
+
+# D365 Integration Configuration
+d365_integration:
+  # Link extracted entities to existing D365 entities
+  entity_linking:
+    enabled: true
+    fuzzy_matching: true
+    match_algorithms:
+      - exact_match       # Exact string match
+      - normalized_match  # Case-insensitive, whitespace-normalized
+      - fuzzy_match       # Levenshtein distance
+      - token_set_match   # Token-based matching
+
+    # Confidence thresholds per match type
+    confidence_thresholds:
+      exact_match: 1.0
+      normalized_match: 0.95
+      fuzzy_match: 0.85
+      token_set_match: 0.80
+
+  # Create relationships from Note to parent D365 entity
+  parent_relationships:
+    enabled: true
+    relationship_type: HAS_NOTE  # Already exists in main config
+
+  # Create relationships from extracted entities to D365 entities
+  extracted_entity_relationships:
+    enabled: true
+    confidence_threshold: 0.85
+    relationship_types:
+      Person_to_Contact: SAME_AS
+      Company_to_Account: SAME_AS
+      Deal_to_Opportunity: MENTIONED_IN_NOTE
+
+# Neo4j Schema Extensions for Extracted Entities
+neo4j_schema:
+  # Node labels for extracted entities (separate from D365 entities)
+  extracted_entity_labels:
+    Person: ExtractedPerson
+    Company: ExtractedCompany
+    Product: ExtractedProduct
+    Technology: ExtractedTechnology
+    Location: ExtractedLocation
+    Event: ExtractedEvent
+    Project: ExtractedProject
+    Deal: ExtractedDeal
+    Issue: ExtractedIssue
+    Document: ExtractedDocument
+
+  # Constraints for extracted entities
+  constraints:
+    - label: ExtractedPerson
+      property: id
+      type: unique
+
+    - label: ExtractedCompany
+      property: id
+      type: unique
+
+    - label: ExtractedProduct
+      property: id
+      type: unique
+
+    - label: ExtractedTechnology
+      property: id
+      type: unique
+
+    - label: ExtractedLocation
+      property: id
+      type: unique
+
+    - label: ExtractedEvent
+      property: id
+      type: unique
+
+    - label: ExtractedProject
+      property: id
+      type: unique
+
+    - label: ExtractedDeal
+      property: id
+      type: unique
+
+    - label: ExtractedIssue
+      property: id
+      type: unique
+
+    - label: ExtractedDocument
+      property: id
+      type: unique
+
+  # Indexes for extracted entities
+  indexes:
+    # Name indexes for all entity types
+    - label: ExtractedPerson
+      property: name
+
+    - label: ExtractedCompany
+      property: name
+
+    - label: ExtractedProduct
+      property: name
+
+    - label: ExtractedTechnology
+      property: name
+
+    - label: ExtractedLocation
+      property: name
+
+    - label: ExtractedEvent
+      property: name
+
+    - label: ExtractedProject
+      property: name
+
+    - label: ExtractedDeal
+      property: name
+
+    - label: ExtractedIssue
+      property: name
+
+    - label: ExtractedDocument
+      property: name
+
+    # Vector indexes for semantic search (embeddings)
+    - label: ExtractedPerson
+      property: embedding
+      type: vector
+      dimensions: 1536
+      similarity: cosine
+
+    - label: ExtractedCompany
+      property: embedding
+      type: vector
+      dimensions: 1536
+      similarity: cosine
+
+  # Common properties added to all extracted entities
+  common_properties:
+    id: STRING              # Unique identifier (UUID)
+    name: STRING            # Primary name/label
+    entity_type: STRING     # Type of entity (Person, Company, etc.)
+    source_annotation_id: STRING  # Link back to source annotation
+    extraction_date: DATETIME     # When entity was extracted
+    confidence_score: FLOAT       # LLM extraction confidence (0-1)
+    text_snippet: STRING          # Original text snippet mentioning entity
+    properties: MAP               # Flexible property bag for entity-specific fields
+    embedding: VECTOR             # Vector embedding for semantic search
+    merged_count: INTEGER         # Number of duplicate entities merged
+    mention_count: INTEGER        # Number of times mentioned across annotations
+
+# Processing Configuration
+processing:
+  # Batch processing
+  batch_size: 10  # Process 10 annotations at a time
+  max_concurrent_requests: 5  # Parallel LLM requests
+
+  # Error handling
+  retry_on_failure: true
+  max_retries: 3
+  retry_delay: 5  # seconds
+
+  # Rate limiting (to avoid LLM API rate limits)
+  rate_limit:
+    requests_per_minute: 60
+    tokens_per_minute: 150000  # For GPT-4o-mini
+
+  # Incremental processing
+  incremental:
+    enabled: true
+    process_new_annotations_only: true
+    reprocess_modified_annotations: true
+
+# Monitoring and Metrics
+monitoring:
+  # Track extraction quality
+  quality_metrics:
+    track_entity_count: true
+    track_relationship_count: true
+    track_confidence_distribution: true
+    track_extraction_time: true
+
+  # Cost tracking
+  cost_tracking:
+    enabled: true
+    track_llm_tokens: true
+    track_embedding_tokens: true
+    log_costs_per_batch: true
+
+  # Quality validation
+  validation:
+    min_entities_per_annotation: 0  # Allow annotations with no entities
+    max_entities_per_annotation: 100
+    flag_low_confidence_extractions: true
+    low_confidence_threshold: 0.6
+
+# Example Use Cases Configuration
+use_cases:
+  # Founder discovery: "Who founded which companies?"
+  founder_discovery:
+    enabled: true
+    query_pattern: "MATCH (c:ExtractedCompany)-[:FOUNDED_BY]->(p:ExtractedPerson) RETURN c.name, p.name"
+
+  # Technology stack analysis: "What technologies do companies use?"
+  tech_stack_analysis:
+    enabled: true
+    query_pattern: "MATCH (c:ExtractedCompany)-[:USES]->(t:ExtractedTechnology) RETURN c.name, collect(t.name)"
+
+  # Relationship mapping: "Who works where?"
+  relationship_mapping:
+    enabled: true
+    query_pattern: "MATCH (p:ExtractedPerson)-[:WORKS_FOR]->(c:ExtractedCompany) RETURN p.name, c.name, r.title"
+
+  # Deal intelligence: "Who is involved in which deals?"
+  deal_intelligence:
+    enabled: true
+    query_pattern: "MATCH (entity)-[:INVOLVED_IN]->(d:ExtractedDeal) RETURN entity, d.name, d.value"
+
+  # Issue tracking: "What issues are customers facing?"
+  issue_tracking:
+    enabled: true
+    query_pattern: "MATCH (c:Company)-[:HAS_ISSUE]->(i:ExtractedIssue) RETURN c.name, i.name, i.severity"
+
+# Testing Configuration
+testing:
+  # Sample annotations for POC testing
+  poc:
+    sample_size: 20
+    selection_criteria: "Random selection with diverse content"
+    evaluation_metrics:
+      - entity_extraction_accuracy
+      - relationship_extraction_accuracy
+      - entity_linking_accuracy
+      - processing_time
+      - cost_per_annotation
+
+  # Ground truth validation
+  ground_truth:
+    manual_annotation_sample: 10
+    compare_with_extraction: true
+    calculate_precision_recall: true

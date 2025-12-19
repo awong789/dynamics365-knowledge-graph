@@ -72,8 +72,8 @@ class DataValidator:
         """Initialize data validator"""
         self.config = config
         self.field_mapper = field_mapper
-        self.validation_rules = self._build_validation_rules()
         self.data_quality_config = config.get('data_quality', {})
+        self.validation_rules = self._build_validation_rules()
         logger.info("DataValidator initialized")
     
     def _build_validation_rules(self) -> Dict[str, List[ValidationRule]]:

@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Optional
+from datetime import datetime
 from loguru import logger
 
 # Add project root to path
@@ -234,19 +235,35 @@ def transform(source: str, output: Optional[str], entity: Optional[str]):
 @click.option('--batch-size', '-b', type=int, help='Batch size for loading (overrides config)')
 @click.option('--clear-first', is_flag=True, help='Clear existing data before loading')
 @click.option('--indexes-only', is_flag=True, help='Only create indexes and constraints')
-def load(source: str, entity: Optional[str], batch_size: Optional[int], clear_first: bool, indexes_only: bool):
+@click.option('--enrich', is_flag=True, help='Extract entities from text using LLMs (works for annotations, phonecalls, appointments)')
+@click.option('--enrich-sample', type=int, help='Limit enrichment to N sample records per entity type (for testing)')
+def load(source: str, entity: Optional[str], batch_size: Optional[int], clear_first: bool, indexes_only: bool, enrich: bool, enrich_sample: Optional[int]):
     """Load data into Neo4j knowledge graph"""
     if not LOADERS_AVAILABLE:
         click.echo("ERROR: Loading functionality not available. Please install required packages.", err=True)
         sys.exit(1)
 
     # Run the async loading
-    asyncio.run(_load_async(source, entity, batch_size, clear_first, indexes_only))
+    asyncio.run(_load_async(source, entity, batch_size, clear_first, indexes_only, enrich, enrich_sample))
 
 
-async def _load_async(source: str, entity: Optional[str], batch_size: Optional[int], clear_first: bool, indexes_only: bool):
+async def _load_async(source: str, entity: Optional[str], batch_size: Optional[int], clear_first: bool, indexes_only: bool, enrich: bool, enrich_sample: Optional[int]):
     """Async implementation of load command"""
     logger.info(f"Loading data from: {source}")
+
+    # Validate enrichment requirements
+    if enrich:
+        try:
+            from src.extractors.annotation_kg_builder import AnnotationKGBuilder, HAS_GRAPHRAG
+            if not HAS_GRAPHRAG:
+                click.echo("ERROR: Annotation enrichment requires neo4j-graphrag package", err=True)
+                click.echo("Install with: pip install neo4j-graphrag openai beautifulsoup4 html2text", err=True)
+                click.echo("\nAlternatively, run without --enrich flag to skip enrichment", err=True)
+                sys.exit(1)
+        except ImportError as e:
+            click.echo(f"ERROR: Cannot load enrichment module: {e}", err=True)
+            click.echo("Install with: pip install neo4j-graphrag openai beautifulsoup4 html2text", err=True)
+            sys.exit(1)
 
     try:
         # Initialize connection manager
@@ -313,7 +330,12 @@ async def _load_async(source: str, entity: Optional[str], batch_size: Optional[i
             else:
                 # Load from data directory
                 entity_filter = [entity] if entity else None
-                result = loader.load_from_files(source_path, entity_filter)
+                result = await loader.load_from_files(
+                    source_path,
+                    entity_filter,
+                    enrich_annotations=enrich,
+                    enrich_sample_limit=enrich_sample
+                )
 
             # Display results
             click.echo(f"\nLOADING COMPLETED")
@@ -361,8 +383,10 @@ async def _load_async(source: str, entity: Optional[str], batch_size: Optional[i
 @click.option('--skip-load', is_flag=True, help='Skip loading phase')
 @click.option('--clear-graph', is_flag=True, help='Clear existing graph data before loading')
 @click.option('--dry-run', is_flag=True, help='Perform a dry run without making changes')
+@click.option('--enrich', is_flag=True, help='Extract entities from text using LLMs (works for annotations, phonecalls, appointments)')
+@click.option('--enrich-sample', type=int, help='Limit enrichment to N sample records per entity type (for testing)')
 def run(mode: str, entity: Optional[str], output_dir: Optional[str], skip_extract: bool,
-        skip_transform: bool, skip_load: bool, clear_graph: bool, dry_run: bool):
+        skip_transform: bool, skip_load: bool, clear_graph: bool, dry_run: bool, enrich: bool, enrich_sample: Optional[int]):
     """Run the complete ETL pipeline (Extract -> Transform -> Load)"""
 
     # Check availability of all modules
@@ -394,12 +418,26 @@ def run(mode: str, entity: Optional[str], output_dir: Optional[str], skip_extrac
         return
 
     # Run the async ETL pipeline
-    asyncio.run(_run_etl_async(mode, entity, output_dir, skip_extract, skip_transform, skip_load, clear_graph))
+    asyncio.run(_run_etl_async(mode, entity, output_dir, skip_extract, skip_transform, skip_load, clear_graph, enrich, enrich_sample))
 
 
 async def _run_etl_async(mode: str, entity: Optional[str], output_dir: Optional[str],
-                        skip_extract: bool, skip_transform: bool, skip_load: bool, clear_graph: bool):
+                        skip_extract: bool, skip_transform: bool, skip_load: bool, clear_graph: bool, enrich: bool, enrich_sample: Optional[int]):
     """Async implementation of complete ETL pipeline"""
+
+    # Validate enrichment requirements
+    if enrich and not skip_load:
+        try:
+            from src.extractors.annotation_kg_builder import AnnotationKGBuilder, HAS_GRAPHRAG
+            if not HAS_GRAPHRAG:
+                click.echo("ERROR: Annotation enrichment requires neo4j-graphrag package", err=True)
+                click.echo("Install with: pip install neo4j-graphrag openai beautifulsoup4 html2text", err=True)
+                click.echo("\nAlternatively, run without --enrich flag to skip enrichment", err=True)
+                sys.exit(1)
+        except ImportError as e:
+            click.echo(f"ERROR: Cannot load enrichment module: {e}", err=True)
+            click.echo("Install with: pip install neo4j-graphrag openai beautifulsoup4 html2text", err=True)
+            sys.exit(1)
 
     start_time = time.time()
     extract_dir = None
@@ -516,7 +554,12 @@ async def _run_etl_async(mode: str, entity: Optional[str], output_dir: Optional[
                 else:
                     # Load directly from files
                     entity_filter = [entity] if entity else None
-                    result = loader.load_from_files(extract_dir, entity_filter)
+                    result = await loader.load_from_files(
+                        extract_dir,
+                        entity_filter,
+                        enrich_annotations=enrich,
+                        enrich_sample_limit=enrich_sample
+                    )
 
                 click.echo(f"✅ LOADING COMPLETED")
                 click.echo(f"   Entities: {result.stats.successful_entities}/{result.stats.total_entities}")
@@ -666,6 +709,318 @@ def test_connection(service: str, verbose: bool):
             sys.exit(1)
     
     logger.success("All connectivity tests completed successfully!")
+
+@cli.command('enrich-annotations')
+@click.option('--source', '-s', type=click.Path(exists=True), help='Path to annotation data directory or file')
+@click.option('--sample', type=int, help='Process only N sample annotations (for testing)')
+@click.option('--annotation-id', help='Process specific annotation by ID')
+@click.option('--dry-run', is_flag=True, help='Extract entities but do not load to Neo4j')
+@click.option('--schema-config', type=click.Path(exists=True), help='Path to annotation_kg_schema.yaml')
+@click.option('--output-dir', type=click.Path(), help='Output directory for extracted entities (default: output/annotation_kg)')
+@click.option('--skip-linking', is_flag=True, help='Skip entity linking to D365 entities')
+def enrich_annotations(
+    source: Optional[str],
+    sample: Optional[int],
+    annotation_id: Optional[str],
+    dry_run: bool,
+    schema_config: Optional[str],
+    output_dir: Optional[str],
+    skip_linking: bool
+):
+    """
+    Extract knowledge graphs from D365 annotation text using LLMs
+
+    This command processes annotation notetext to extract entities (Person, Company, etc.)
+    and relationships (WORKS_FOR, FOUNDED_BY, etc.) using LLM-based extraction.
+
+    Examples:
+
+      # Process 10 sample annotations (dry run)
+      python -m src.cli enrich-annotations --sample 10 --dry-run
+
+      # Process all annotations from extracted data
+      python -m src.cli enrich-annotations --source output/extract/annotation
+
+      # Process specific annotation
+      python -m src.cli enrich-annotations --annotation-id abc-123-def
+
+      # Full processing with custom schema
+      python -m src.cli enrich-annotations --schema-config my_schema.yaml
+    """
+    # Check if required packages are available
+    try:
+        from src.extractors.annotation_kg_builder import AnnotationKGBuilder
+        from src.utils.annotation_kg_schema_loader import AnnotationKGSchemaLoader
+    except ImportError as e:
+        click.echo("ERROR: Annotation KG extraction not available. Install required packages:", err=True)
+        click.echo("  pip install neo4j-graphrag openai beautifulsoup4 html2text", err=True)
+        click.echo(f"\nDetails: {e}", err=True)
+        sys.exit(1)
+
+    # Run the enrichment process
+    asyncio.run(_enrich_annotations_async(
+        source=source,
+        sample=sample,
+        annotation_id=annotation_id,
+        dry_run=dry_run,
+        schema_config=schema_config,
+        output_dir=output_dir,
+        skip_linking=skip_linking
+    ))
+
+
+async def _enrich_annotations_async(
+    source: Optional[str],
+    sample: Optional[int],
+    annotation_id: Optional[str],
+    dry_run: bool,
+    schema_config: Optional[str],
+    output_dir: Optional[str],
+    skip_linking: bool
+):
+    """Async implementation of enrich-annotations command"""
+    from src.extractors.annotation_kg_builder import AnnotationKGBuilder
+    from src.utils.annotation_kg_schema_loader import AnnotationKGSchemaLoader
+    import json
+    from pathlib import Path
+
+    logger.info("Starting annotation knowledge graph enrichment...")
+
+    # Load and validate schema
+    try:
+        schema_loader = AnnotationKGSchemaLoader(schema_config)
+        schema = schema_loader.load_schema()
+        validation = schema_loader.validate_schema()
+
+        if not validation['valid']:
+            click.echo("ERROR: Schema validation failed:", err=True)
+            for issue in validation['issues']:
+                click.echo(f"  - {issue}", err=True)
+            sys.exit(1)
+
+        click.echo(f"Schema loaded: {schema.version}")
+        click.echo(f"  Entity types: {len(schema.entities)}")
+        click.echo(f"  Relationship types: {len(schema.relationships)}")
+
+    except Exception as e:
+        click.echo(f"ERROR: Failed to load schema: {e}", err=True)
+        sys.exit(1)
+
+    # Load annotation data
+    annotations = []
+
+    if annotation_id:
+        # Load specific annotation
+        click.echo(f"Loading annotation: {annotation_id}")
+        # TODO: Implement loading specific annotation from D365 or files
+        click.echo("ERROR: Loading specific annotation not yet implemented", err=True)
+        sys.exit(1)
+
+    elif source:
+        # Load annotations from file/directory
+        click.echo(f"Loading annotations from: {source}")
+        source_path = Path(source)
+
+        if source_path.is_file():
+            # Load from single file (JSONL format)
+            with open(source_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    annotations.append(json.loads(line))
+        elif source_path.is_dir():
+            # Load from directory (all JSONL files)
+            for jsonl_file in source_path.glob('*.jsonl'):
+                with open(jsonl_file, 'r', encoding='utf-8') as f:
+                    for line in f:
+                        annotations.append(json.loads(line))
+        else:
+            click.echo(f"ERROR: Source path not found: {source}", err=True)
+            sys.exit(1)
+
+        click.echo(f"Loaded {len(annotations)} annotations")
+
+    else:
+        # Default: load from standard extraction output directory
+        default_path = Path("output/extract/annotation")
+        if default_path.exists():
+            click.echo(f"Loading annotations from default location: {default_path}")
+            for jsonl_file in default_path.glob('*.jsonl'):
+                with open(jsonl_file, 'r', encoding='utf-8') as f:
+                    for line in f:
+                        annotations.append(json.loads(line))
+            click.echo(f"Loaded {len(annotations)} annotations")
+        else:
+            click.echo("ERROR: No annotations found. Specify --source or extract annotations first:", err=True)
+            click.echo("  python -m src.cli extract --entity annotation", err=True)
+            sys.exit(1)
+
+    # Apply sample limit if specified
+    if sample and sample < len(annotations):
+        click.echo(f"Sampling {sample} annotations for processing")
+        import random
+        annotations = random.sample(annotations, sample)
+
+    if not annotations:
+        click.echo("No annotations to process")
+        return
+
+    # Estimate cost
+    avg_length = sum(len(a.get('notetext', '')) for a in annotations) / len(annotations)
+    cost_estimate = schema.estimate_cost(len(annotations), int(avg_length))
+
+    click.echo(f"\nCost Estimate:")
+    click.echo(f"  Annotations: {len(annotations)}")
+    click.echo(f"  Avg length: {int(avg_length)} chars")
+    click.echo(f"  Estimated cost: ${cost_estimate['total_cost']:.4f}")
+    click.echo(f"  Cost per annotation: ${cost_estimate['cost_per_annotation']:.6f}")
+
+    if not dry_run:
+        if not click.confirm('\nProceed with extraction?'):
+            click.echo("Cancelled")
+            return
+
+    # Initialize KG builder
+    try:
+        click.echo("\nInitializing AnnotationKGBuilder...")
+        builder = AnnotationKGBuilder(schema_config_path=schema_config)
+        click.echo(f"  LLM: {schema.llm.provider.value}")
+        click.echo(f"  Embeddings: {schema.embeddings.provider.value}")
+    except Exception as e:
+        click.echo(f"ERROR: Failed to initialize builder: {e}", err=True)
+        sys.exit(1)
+
+    # Process annotations
+    click.echo(f"\nProcessing {len(annotations)} annotations...")
+    all_entities = []
+    all_relationships = []
+
+    try:
+        # Process in batches
+        batch_size = schema.processing.batch_size
+
+        for i in range(0, len(annotations), batch_size):
+            batch = annotations[i:i+batch_size]
+            batch_num = (i // batch_size) + 1
+            total_batches = (len(annotations) + batch_size - 1) // batch_size
+
+            click.echo(f"\nBatch {batch_num}/{total_batches} ({len(batch)} annotations)...")
+
+            # Extract entities and relationships
+            entities, relationships = builder.extract_from_annotations_batch(batch)
+
+            all_entities.extend(entities)
+            all_relationships.extend(relationships)
+
+            click.echo(f"  Extracted: {len(entities)} entities, {len(relationships)} relationships")
+
+        # Get statistics
+        stats = builder.get_statistics()
+
+        click.echo(f"\n{'='*70}")
+        click.echo("Extraction Complete")
+        click.echo(f"{'='*70}")
+        click.echo(f"Annotations processed: {stats['annotations_processed']}")
+        click.echo(f"Annotations skipped: {stats['annotations_skipped']}")
+        click.echo(f"Total entities: {len(all_entities)}")
+        click.echo(f"Total relationships: {len(all_relationships)}")
+
+        # Entity breakdown
+        entity_types = {}
+        for entity in all_entities:
+            entity_types[entity.entity_type] = entity_types.get(entity.entity_type, 0) + 1
+
+        click.echo(f"\nEntity Breakdown:")
+        for entity_type, count in sorted(entity_types.items(), key=lambda x: x[1], reverse=True):
+            click.echo(f"  {entity_type}: {count}")
+
+        # Relationship breakdown
+        rel_types = {}
+        for rel in all_relationships:
+            rel_types[rel.relationship_type] = rel_types.get(rel.relationship_type, 0) + 1
+
+        click.echo(f"\nRelationship Breakdown:")
+        for rel_type, count in sorted(rel_types.items(), key=lambda x: x[1], reverse=True):
+            click.echo(f"  {rel_type}: {count}")
+
+        # Save results to output directory
+        if output_dir or dry_run:
+            output_path = Path(output_dir) if output_dir else Path("output/annotation_kg")
+            output_path.mkdir(parents=True, exist_ok=True)
+
+            # Save entities
+            entities_file = output_path / f"entities_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl"
+            with open(entities_file, 'w', encoding='utf-8') as f:
+                for entity in all_entities:
+                    f.write(json.dumps(entity.to_dict()) + '\n')
+
+            # Save relationships
+            rels_file = output_path / f"relationships_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl"
+            with open(rels_file, 'w', encoding='utf-8') as f:
+                for rel in all_relationships:
+                    f.write(json.dumps(rel.to_dict()) + '\n')
+
+            click.echo(f"\nResults saved to: {output_path}")
+            click.echo(f"  Entities: {entities_file.name}")
+            click.echo(f"  Relationships: {rels_file.name}")
+
+        if dry_run:
+            click.echo("\nDRY RUN: Entities and relationships extracted but not loaded to Neo4j")
+            return
+
+        # Load to Neo4j
+        if not LOADERS_AVAILABLE:
+            click.echo("\nWARNING: Neo4j loader not available. Results saved to files only.", err=True)
+            return
+
+        click.echo("\nLoading extracted entities to Neo4j...")
+        # TODO: Implement Neo4j loading for extracted entities
+        click.echo("INFO: Neo4j loading not yet implemented. Use saved files to load manually.")
+
+    except Exception as e:
+        click.echo(f"\nERROR: Extraction failed: {e}", err=True)
+        logger.exception("Extraction error details:")
+        sys.exit(1)
+
+
+@cli.command()
+def apply_ontology():
+    """Apply ontology super-labels to existing entities in Neo4j"""
+    import asyncio
+
+    logger.info("Applying ontology super-labels to existing entities...")
+
+    async def _apply():
+        # Initialize connection
+        from src.loaders.neo4j_connection import Neo4jConnectionManager
+        from src.loaders.neo4j_loader import Neo4jLoader
+
+        connection_manager = Neo4jConnectionManager()
+        await connection_manager.connect()
+
+        loader = Neo4jLoader(connection_manager)
+
+        # Apply super-labels
+        stats = loader._apply_ontology_super_labels()
+
+        await connection_manager.disconnect()
+
+        return stats
+
+    try:
+        stats = asyncio.run(_apply())
+
+        # Display results (no emojis for Windows compatibility)
+        click.echo("\nONTOLOGY SUPER-LABELS APPLIED")
+        click.echo(f"BusinessEntity: {stats.get('business_entities', 0)} nodes")
+        click.echo(f"PersonEntity: {stats.get('person_entities', 0)} nodes")
+        click.echo(f"\nYou can now query using super-labels:")
+        click.echo("  MATCH (n:BusinessEntity) RETURN n")
+        click.echo("  MATCH (n:PersonEntity) RETURN n")
+
+    except Exception as e:
+        click.echo(f"\nERROR: Failed to apply ontology super-labels: {e}", err=True)
+        logger.exception("Error details:")
+        sys.exit(1)
+
 
 def main():
     """Main entry point"""

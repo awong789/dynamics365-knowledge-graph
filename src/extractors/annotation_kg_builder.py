@@ -4,13 +4,20 @@ Annotation Knowledge Graph Builder
 Extracts entities and relationships from D365 annotation text using LLMs.
 """
 
+from __future__ import annotations
 import uuid
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, TYPE_CHECKING
 from pathlib import Path
 from datetime import datetime
 from loguru import logger
 
 # Import when neo4j-graphrag is available
+HAS_GRAPHRAG = False
+if TYPE_CHECKING:
+    from neo4j_graphrag.llm import OpenAILLM, LLMInterface
+    from neo4j_graphrag.embeddings import OpenAIEmbeddings
+    from neo4j_graphrag.experimental.pipeline.kg_builder import SimpleKGPipeline
+
 try:
     from neo4j_graphrag.llm import OpenAILLM, LLMInterface
     from neo4j_graphrag.embeddings import OpenAIEmbeddings
@@ -103,14 +110,21 @@ class ExtractedRelationship:
 
 class AnnotationKGBuilder:
     """
-    Builds knowledge graphs from D365 annotation text using LLMs
+    Builds knowledge graphs from D365 text content using LLMs
+
+    Supports entity extraction from:
+    - Annotations (notetext field)
+    - Phone Calls (description field)
+    - Appointments (description field)
+    - Emails (description field)
     """
 
     def __init__(
         self,
         schema_config_path: Optional[str] = None,
         llm: Optional[Any] = None,
-        embeddings: Optional[Any] = None
+        embeddings: Optional[Any] = None,
+        neo4j_driver: Optional[Any] = None
     ):
         """
         Initialize annotation KG builder
@@ -119,6 +133,7 @@ class AnnotationKGBuilder:
             schema_config_path: Path to annotation_kg_schema.yaml
             llm: Optional pre-configured LLM instance
             embeddings: Optional pre-configured embeddings instance
+            neo4j_driver: Optional Neo4j driver for pipeline (if not provided, will extract without loading)
         """
         if not HAS_GRAPHRAG:
             raise ImportError(
@@ -143,8 +158,11 @@ class AnnotationKGBuilder:
         # Initialize embeddings
         self.embeddings = embeddings if embeddings else self._initialize_embeddings()
 
+        # Store Neo4j driver (optional)
+        self.neo4j_driver = neo4j_driver
+
         # Initialize SimpleKGPipeline (will be created when needed)
-        self.pipeline: Optional[SimpleKGPipeline] = None
+        self.pipeline: Optional[Any] = None
 
         # Statistics
         self.stats = {
@@ -158,14 +176,29 @@ class AnnotationKGBuilder:
 
     def _initialize_llm(self) -> Any:
         """Initialize LLM based on schema configuration"""
+        import os
+
+        # Load .env file if it exists
+        try:
+            from dotenv import load_dotenv
+            env_path = Path(__file__).parent.parent.parent / '.env'
+            if env_path.exists():
+                load_dotenv(env_path)
+                logger.debug(f"Loaded environment variables from {env_path}")
+        except ImportError:
+            logger.debug("python-dotenv not installed, using system environment variables only")
+
         provider = self.schema.llm.provider.value
 
         if provider == "openai":
             config = self.schema.llm.openai
-            import os
             api_key = os.getenv("OPENAI_API_KEY")
             if not api_key:
-                raise ValueError("OPENAI_API_KEY not found in environment")
+                raise ValueError(
+                    "OPENAI_API_KEY not found. Add it to:\n"
+                    "  1. .env file: OPENAI_API_KEY=sk-...\n"
+                    "  2. Or set environment variable: set OPENAI_API_KEY=sk-..."
+                )
 
             logger.info(f"Initializing OpenAI LLM: {config.get('model')}")
             return OpenAILLM(
@@ -179,11 +212,14 @@ class AnnotationKGBuilder:
         elif provider == "azure":
             # Azure OpenAI implementation
             config = self.schema.llm.azure
-            import os
             api_key = os.getenv("AZURE_OPENAI_API_KEY")
             endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
             if not api_key or not endpoint:
-                raise ValueError("Azure OpenAI credentials not found")
+                raise ValueError(
+                    "Azure OpenAI credentials not found. Add to .env file:\n"
+                    "  AZURE_OPENAI_API_KEY=your-key\n"
+                    "  AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/"
+                )
 
             # Azure implementation here (when neo4j-graphrag supports it)
             raise NotImplementedError("Azure OpenAI support coming soon")
@@ -197,14 +233,20 @@ class AnnotationKGBuilder:
 
     def _initialize_embeddings(self) -> Any:
         """Initialize embeddings based on schema configuration"""
+        import os
+
+        # .env already loaded in _initialize_llm
         provider = self.schema.embeddings.provider.value
 
         if provider == "openai":
             config = self.schema.embeddings.openai
-            import os
             api_key = os.getenv("OPENAI_API_KEY")
             if not api_key:
-                raise ValueError("OPENAI_API_KEY not found in environment")
+                raise ValueError(
+                    "OPENAI_API_KEY not found. Add it to:\n"
+                    "  1. .env file: OPENAI_API_KEY=sk-...\n"
+                    "  2. Or set environment variable: set OPENAI_API_KEY=sk-..."
+                )
 
             logger.info(f"Initializing OpenAI embeddings: {config.get('model')}")
             return OpenAIEmbeddings(
@@ -218,34 +260,32 @@ class AnnotationKGBuilder:
         else:
             raise ValueError(f"Unsupported embedding provider: {provider}")
 
-    def _create_pipeline(self) -> SimpleKGPipeline:
+    def _create_pipeline(self) -> Any:
         """Create SimpleKGPipeline with schema configuration"""
+        if not HAS_GRAPHRAG:
+            raise ImportError("neo4j-graphrag is required but not installed")
+
         logger.info("Creating SimpleKGPipeline...")
 
-        # Build entity types list
-        entity_types = [
-            {
-                'name': entity.type,
-                'description': entity.description,
-                'properties': entity.properties
-            }
-            for entity in self.schema.entities
-        ]
+        # Build entity types list - SimpleKGPipeline expects just entity type names as strings
+        entity_types = [entity.type for entity in self.schema.entities]
 
-        # Build relationship types list
-        relationship_types = [
-            {
-                'name': rel.type,
-                'description': rel.description,
-                'from_entity': rel.from_entity,
-                'to_entity': rel.to_entity
-            }
-            for rel in self.schema.relationships
-        ]
+        # Build relationship types list - SimpleKGPipeline expects just relationship names as strings
+        relationship_types = [rel.type for rel in self.schema.relationships]
 
-        # Create pipeline
+        # Create pipeline - driver is required by SimpleKGPipeline
+        if not self.neo4j_driver:
+            raise ValueError(
+                "Neo4j driver required for SimpleKGPipeline. "
+                "Pass neo4j_driver parameter to AnnotationKGBuilder.__init__()"
+            )
+
+        logger.debug(f"Entity types: {entity_types}")
+        logger.debug(f"Relationship types: {relationship_types}")
+
         pipeline = SimpleKGPipeline(
             llm=self.llm,
+            driver=self.neo4j_driver,
             embedder=self.embeddings,
             entities=entity_types,
             relations=relationship_types,
@@ -257,7 +297,7 @@ class AnnotationKGBuilder:
 
         return pipeline
 
-    def extract_from_annotation(
+    async def extract_from_annotation(
         self,
         annotation_id: str,
         notetext: str,
@@ -306,27 +346,121 @@ class AnnotationKGBuilder:
         try:
             logger.debug(f"Extracting from annotation {annotation_id}...")
 
-            # Run extraction
-            result = self.pipeline.run(text=cleaned_text)
+            # Run extraction - SimpleKGPipeline uses run_async method
+            # We're already in an async context, so use await instead of asyncio.run()
+            result = await self.pipeline.run_async(text=cleaned_text)
 
-            # Parse results
-            entities = self._parse_entities(result, annotation_id, cleaned_text[:200])
-            relationships = self._parse_relationships(result, annotation_id, entities)
+            # Debug: Log the result structure
+            logger.info(f"🔍 Pipeline result: {result.result}")
+
+            # The SimpleKGPipeline writes entities directly to Neo4j
+            # The result contains statistics about what was written
+            nodes_created = result.result.get('resolver', {}).get('number_of_created_nodes', 0)
+            nodes_resolved = result.result.get('resolver', {}).get('number_of_nodes_to_resolve', 0)
+
+            logger.success(f"✅ Pipeline wrote {nodes_created} nodes directly to Neo4j ({nodes_resolved} total resolved)")
+
+            # TODO: Query Neo4j to get the created entities and relationships
+            # For now, we return empty lists since entities are already in Neo4j
+            entities = []
+            relationships = []
 
             # Update stats
             self.stats['annotations_processed'] += 1
-            self.stats['entities_extracted'] += len(entities)
-            self.stats['relationships_extracted'] += len(relationships)
+            self.stats['entities_extracted'] += nodes_created
+            self.stats['relationships_extracted'] += 0  # Relationships stats not available yet
 
             logger.info(
-                f"Annotation {annotation_id}: extracted {len(entities)} entities, "
-                f"{len(relationships)} relationships"
+                f"Annotation {annotation_id}: wrote {nodes_created} nodes directly to Neo4j "
+                f"(entities/relationships already persisted by pipeline)"
             )
 
             return entities, relationships
 
         except Exception as e:
             logger.error(f"Failed to extract from annotation {annotation_id}: {e}")
+            logger.exception("Full traceback:")
+            self.stats['annotations_skipped'] += 1
+            return [], []
+
+    async def extract_from_activity(
+        self,
+        activity_id: str,
+        activity_type: str,
+        text_content: str,
+        subject: Optional[str] = None,
+        regarding_entity_type: Optional[str] = None,
+        regarding_entity_name: Optional[str] = None,
+        created_on: Optional[str] = None
+    ) -> Tuple[List[ExtractedEntity], List[ExtractedRelationship]]:
+        """
+        Extract entities and relationships from D365 activity text (PhoneCall, Appointment, Email)
+
+        Args:
+            activity_id: D365 activity ID
+            activity_type: Type of activity (PhoneCall, Appointment, Email)
+            text_content: Activity description/body content
+            subject: Activity subject
+            regarding_entity_type: Type of regarding entity (Account, Contact, Lead, etc.)
+            regarding_entity_name: Name of regarding entity
+            created_on: Creation date
+
+        Returns:
+            Tuple of (extracted_entities, extracted_relationships)
+        """
+        # Build context
+        context = {
+            'activity_type': activity_type
+        }
+        if regarding_entity_type and regarding_entity_name:
+            context['regarding_entity_type'] = regarding_entity_type
+            context['regarding_entity_name'] = regarding_entity_name
+        if subject:
+            context['subject'] = subject
+        if created_on:
+            context['created_on'] = created_on
+
+        # Preprocess text
+        cleaned_text = self.preprocessor.preprocess(text_content, context)
+
+        if not cleaned_text:
+            logger.debug(f"Skipping {activity_type} {activity_id}: text too short or invalid")
+            self.stats['annotations_skipped'] += 1
+            return [], []
+
+        # Create pipeline if not exists
+        if self.pipeline is None:
+            self.pipeline = self._create_pipeline()
+
+        # Extract entities and relationships using SimpleKGPipeline
+        try:
+            logger.debug(f"Extracting from {activity_type} {activity_id}...")
+
+            result = await self.pipeline.run_async(text=cleaned_text)
+
+            nodes_created = result.result.get('resolver', {}).get('number_of_created_nodes', 0)
+            nodes_resolved = result.result.get('resolver', {}).get('number_of_nodes_to_resolve', 0)
+
+            logger.success(f"✅ Pipeline wrote {nodes_created} nodes directly to Neo4j ({nodes_resolved} total resolved)")
+
+            entities = []
+            relationships = []
+
+            # Update stats
+            self.stats['annotations_processed'] += 1  # Using same stat counter
+            self.stats['entities_extracted'] += nodes_created
+            self.stats['relationships_extracted'] += 0
+
+            logger.info(
+                f"{activity_type} {activity_id}: wrote {nodes_created} nodes directly to Neo4j "
+                f"(entities/relationships already persisted by pipeline)"
+            )
+
+            return entities, relationships
+
+        except Exception as e:
+            logger.error(f"Failed to extract from {activity_type} {activity_id}: {e}")
+            logger.exception("Full traceback:")
             self.stats['annotations_skipped'] += 1
             return [], []
 
@@ -401,7 +535,7 @@ class AnnotationKGBuilder:
 
         return relationships
 
-    def extract_from_annotations_batch(
+    async def extract_from_annotations_batch(
         self,
         annotations: List[Dict[str, Any]]
     ) -> Tuple[List[ExtractedEntity], List[ExtractedRelationship]]:
@@ -426,7 +560,7 @@ class AnnotationKGBuilder:
         logger.info(f"Processing batch of {len(annotations)} annotations...")
 
         for annotation in annotations:
-            entities, relationships = self.extract_from_annotation(
+            entities, relationships = await self.extract_from_annotation(
                 annotation_id=annotation.get('annotationid'),
                 notetext=annotation.get('notetext', ''),
                 subject=annotation.get('subject'),
