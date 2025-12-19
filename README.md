@@ -128,12 +128,9 @@ D365KGConstruct/
 ## 🛠️ Technology Stack
 
 - **Graph Database**: Neo4j Aura DB
-- **Programming Language**: Python 3.9+
 - **D365 Integration**: Dataverse Web API / Azure SDK
-- **ETL Framework**: Apache Airflow / Prefect
 - **Data Processing**: Pandas, NumPy
 - **Graph Driver**: py2neo / neo4j-python-driver
-- **API Framework**: FastAPI
 - **Containerization**: Docker
 - **CI/CD**: GitHub Actions / Azure DevOps
 
@@ -361,41 +358,6 @@ D365KGConstruct/
 python -m src.cli init
 python -m src.cli extract --mode=full   
 python -m src.cli load --source .\output\extract\full_2025-12-18_180701\ --enrich --clear-first
-```
-
-## 📊 Key Features
-
-### Intelligent Relationship Mapping
-- Automatically discovers and maps D365 relationships
-- Handles polymorphic relationships (regarding, customer)
-- Preserves relationship attributes and metadata
-- **ActivityParty Support**: Links activities (emails, calls, appointments) to participants with role information (Sender, Recipient, Organizer, etc.)
-
-### Data Quality Assurance
-- Validation of data completeness
-- Duplicate detection and resolution
-- Orphaned node identification
-- Relationship integrity verification
-
-### Performance Optimization
-- Batch processing for large datasets (configurable batch sizes)
-- Async parallel entity extraction with rate limiting
-- Incremental update strategies with change tracking
-- Neo4j query optimization with batched operations
-- Automatic retry logic with exponential backoff
-
-### Monitoring & Observability
-- ETL pipeline metrics
-- Data quality dashboards
-- Error tracking and alerting
-- Performance monitoring
-
-## 🔄 Data Flow
-
-```
-D365 Dataverse → Extraction Layer → Transformation Engine → Neo4j Loader → Knowledge Graph
-      ↑                                                                            ↓
-      └──────────────────── Incremental Sync Engine ←─────────────────────────────┘
 ```
 
 ## 📈 Use Cases
