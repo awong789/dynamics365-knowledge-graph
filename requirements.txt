@@ -7,7 +7,7 @@ pydantic-settings==2.1.0
 
 # D365 Integration
 msal==1.25.0
-requests==2.31.0
+requests==2.32.4
 aiohttp==3.9.1
 azure-identity==1.15.0
 
