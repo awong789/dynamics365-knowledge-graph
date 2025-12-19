@@ -45,7 +45,7 @@ prefect==2.14.0
 # Utilities
 click==8.1.7
 loguru==0.7.2
-tqdm==4.66.1
+tqdm==4.66.3
 
 # API (optional)
 fastapi==0.108.0
